@@ -2,6 +2,7 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using System.ComponentModel.DataAnnotations;
 using System.Data;
 using System.Security.Claims;
 using TODOLISTAPI.Models;
@@ -16,9 +17,13 @@ namespace TODOLISTAPI.Controllers
     {
         private readonly TodoSmartAlertsContext _context;
 
-        public TaskController(TodoSmartAlertsContext context)
+        // Recurring-task engine (Services/TaskRecurrenceService.cs).
+        private readonly TaskRecurrenceService _recurrence;
+
+        public TaskController(TodoSmartAlertsContext context, TaskRecurrenceService recurrence)
         {
             _context = context;
+            _recurrence = recurrence;
         }
 
         private int? GetCurrentUserId()
@@ -84,6 +89,41 @@ namespace TODOLISTAPI.Controllers
                         success = false,
                         message = "Task not found."
                     });
+                }
+
+                // ============================================================
+                // RECURRING TASK — CONCURRENCY GUARD
+                //
+                // A recurring occurrence is completed inside a serializable
+                // transaction that first takes an update lock on this one
+                // Tasks row. Two simultaneous "done" requests are therefore
+                // serialised: the second one blocks on the lock, then
+                // re-reads the row, finds Status = "Done" and returns the
+                // existing answer WITHOUT generating a second occurrence.
+                //
+                // Arrival tasks keep their own transaction below and can
+                // never be recurring (the create/edit endpoints refuse it).
+                // ============================================================
+                await using var recurrenceTransaction = task.RecurrenceSeriesId.HasValue && !task.IsGroupArrival
+                    ? await _context.Database.BeginTransactionAsync(IsolationLevel.Serializable)
+                    : null;
+
+                if (recurrenceTransaction != null)
+                {
+                    // SQL Server: take the row lock before re-reading. Any
+                    // other provider (used by the verification harness) just
+                    // relies on the unique index, so the statement is skipped
+                    // instead of failing on provider-specific syntax.
+                    if (_context.Database.IsSqlServer())
+                    {
+                        await _context.Database.ExecuteSqlRawAsync(
+                            "SELECT 1 FROM dbo.Tasks WITH (UPDLOCK, HOLDLOCK) WHERE [Id] = {0}",
+                            task.Id);
+                    }
+
+                    // Pick up anything the other request may have committed
+                    // while we were waiting for the lock.
+                    await _context.Entry(task).ReloadAsync();
                 }
 
                 await using var arrivalCompletionTransaction = task.IsGroupArrival
@@ -235,9 +275,32 @@ namespace TODOLISTAPI.Controllers
 
                 await _context.SaveChangesAsync();
 
+                // ============================================================
+                // RECURRING TASK — NEXT OCCURRENCE
+                //
+                // Only reached when this task actually belongs to a series
+                // (RecurrenceSeriesId is set), and only after the completion
+                // itself has been persisted. The service recalculates the
+                // next date from the rule, refuses to create anything for a
+                // stopped series, and is protected against duplicates by the
+                // unique index UX_Tasks_Recurrence_Occurrence.
+                // ============================================================
+                Models.Task? nextOccurrence = null;
+
+                if (recurrenceTransaction != null)
+                {
+                    nextOccurrence = await _recurrence.GenerateNextOccurrenceAsync(
+                        task, HttpContext.RequestAborted);
+                }
+
                 if (forwardedDelivery != null)
                 {
                     await PropagateForwardedCompletionAsync(task, forwardedDelivery);
+                }
+
+                if (recurrenceTransaction != null)
+                {
+                    await recurrenceTransaction.CommitAsync();
                 }
 
                 if (arrivalCompletionTransaction != null)
@@ -248,10 +311,22 @@ namespace TODOLISTAPI.Controllers
                 return Ok(new
                 {
                     success = true,
-                    message = "Task marked as done successfully.",
+                    message = nextOccurrence == null
+                        ? "Task marked as done successfully."
+                        : "Task marked as done and the next occurrence was scheduled.",
                     taskId = task.Id,
                     status = task.Status,
-                    completedUsingDemo
+                    completedUsingDemo,
+
+                    // Additive fields: existing clients simply ignore them.
+                    nextOccurrence = nextOccurrence == null ? null : new
+                    {
+                        id = nextOccurrence.Id,
+                        dueDate = nextOccurrence.DueDate,
+                        dueTime = nextOccurrence.DueTime,
+                        status = nextOccurrence.Status,
+                        title = nextOccurrence.Title
+                    }
                 });
             }
             catch (Exception)
@@ -484,7 +559,15 @@ namespace TODOLISTAPI.Controllers
                         createdBy = x.CreatedBy,
                         assignedTo = x.AssignedTo,
                         createdAt = x.CreatedAt,
-                        updatedAt = x.UpdatedAt
+                        updatedAt = x.UpdatedAt,
+
+                        // -------- recurring task flags (additive) --------
+                        recurrenceSeriesId = x.RecurrenceSeriesId,
+                        occurrenceDate = x.OccurrenceDate,
+                        isRecurring = x.RecurrenceSeriesId != null,
+                        recurrenceType = x.RecurrenceSeries == null
+                            ? null
+                            : x.RecurrenceSeries.RecurrenceType
                     })
                     .ToListAsync();
 
@@ -600,6 +683,14 @@ namespace TODOLISTAPI.Controllers
                         geofenceRadiusMeters = t.GeofenceRadiusMeters,
 
                         geofenceEnabled = t.GeofenceEnabled,
+
+                        // -------- recurring task flags (additive) --------
+                        recurrenceSeriesId = t.RecurrenceSeriesId,
+                        occurrenceDate = t.OccurrenceDate,
+                        isRecurring = t.RecurrenceSeriesId != null,
+                        recurrenceType = t.RecurrenceSeries == null
+                            ? null
+                            : t.RecurrenceSeries.RecurrenceType,
 
                         isForwarded = _context.ForwardedTasks.Any(f =>
                             f.OriginalTaskId == t.Id &&
@@ -747,7 +838,33 @@ namespace TODOLISTAPI.Controllers
                         t.DestinationAddress,
                         t.ArrivalNotified,
                         t.CreatedAt,
-                        t.UpdatedAt
+                        t.UpdatedAt,
+
+                        // -------- recurring task (null for a one-off task) --------
+                        t.RecurrenceSeriesId,
+                        t.OccurrenceDate,
+
+                        RecurrenceType = t.RecurrenceSeries != null
+                            ? t.RecurrenceSeries.RecurrenceType
+                            : null,
+                        RecurrenceDaysOfWeek = t.RecurrenceSeries != null
+                            ? t.RecurrenceSeries.DaysOfWeek
+                            : null,
+                        RecurrenceDayOfMonth = t.RecurrenceSeries != null
+                            ? t.RecurrenceSeries.DayOfMonth
+                            : null,
+                        RecurrenceIsActive = t.RecurrenceSeries != null
+                            ? t.RecurrenceSeries.IsActive
+                            : (bool?)null,
+                        RecurrenceStartDate = t.RecurrenceSeries != null
+                            ? t.RecurrenceSeries.StartDate
+                            : (DateOnly?)null,
+                        RecurrenceNextDate = t.RecurrenceSeries != null
+                            ? t.RecurrenceSeries.NextOccurrenceDate
+                            : (DateOnly?)null,
+                        RecurrenceCreatedBy = t.RecurrenceSeries != null
+                            ? t.RecurrenceSeries.CreatedBy
+                            : (int?)null
                     })
                     .FirstOrDefaultAsync();
 
@@ -847,6 +964,27 @@ namespace TODOLISTAPI.Controllers
                         arrivalNotified = task.ArrivalNotified,
                         requiredMemberCount,
                         arrivedMemberCount,
+
+                        // -------- recurrence --------
+                        // Shown on the task details screen ("Repeats every
+                        // Monday") and used to decide whether the edit /
+                        // stop / resume actions are offered.
+                        recurrenceSeriesId = task.RecurrenceSeriesId,
+                        occurrenceDate = task.OccurrenceDate,
+                        isRecurring = task.RecurrenceSeriesId != null,
+                        recurrence = task.RecurrenceSeriesId == null ? null : new
+                        {
+                            seriesId = task.RecurrenceSeriesId,
+                            recurrenceType = task.RecurrenceType,
+                            daysOfWeek = TaskRecurrenceService.ParseDays(task.RecurrenceDaysOfWeek),
+                            dayOfMonth = task.RecurrenceDayOfMonth,
+                            isActive = task.RecurrenceIsActive ?? false,
+                            startDate = task.RecurrenceStartDate,
+                            nextOccurrenceDate = task.RecurrenceNextDate,
+                            createdBy = task.RecurrenceCreatedBy,
+                            description = TaskRecurrenceService.Describe(
+                                task.RecurrenceType, task.RecurrenceDaysOfWeek, task.RecurrenceDayOfMonth)
+                        },
 
                         isForwarded = _context.ForwardedTasks.Any(f =>
                             f.OriginalTaskId == task.Id &&
@@ -1367,6 +1505,11 @@ namespace TODOLISTAPI.Controllers
                         longitude = t.Longitude,
                         geofenceRadiusMeters = t.GeofenceRadiusMeters,
                         geofenceEnabled = t.GeofenceEnabled,
+
+                        // -------- recurring task flags (additive) --------
+                        recurrenceSeriesId = t.RecurrenceSeriesId,
+                        occurrenceDate = t.OccurrenceDate,
+                        isRecurring = t.RecurrenceSeriesId != null,
 
                         isForwarded = _context.ForwardedTasks.Any(f =>
                             f.OriginalTaskId == t.Id &&
@@ -2106,7 +2249,15 @@ namespace TODOLISTAPI.Controllers
                         arrivedCount = _context.TaskRequiredMembers.Count(m => m.TaskId == t.Id && m.HasArrived),
 
                         createdAt = t.CreatedAt,
-                        updatedAt = t.UpdatedAt
+                        updatedAt = t.UpdatedAt,
+
+                        // -------- recurring group task flags (additive) --------
+                        recurrenceSeriesId = t.RecurrenceSeriesId,
+                        occurrenceDate = t.OccurrenceDate,
+                        isRecurring = t.RecurrenceSeriesId != null,
+                        recurrenceType = t.RecurrenceSeries == null
+                            ? null
+                            : t.RecurrenceSeries.RecurrenceType
                     }
                 )
                 .OrderByDescending(t => t.createdAt)
@@ -2194,6 +2345,10 @@ namespace TODOLISTAPI.Controllers
                     t.arrivedCount,
                     t.createdAt,
                     t.updatedAt,
+                    t.recurrenceSeriesId,
+                    t.occurrenceDate,
+                    t.isRecurring,
+                    t.recurrenceType,
 
                     mentions = mentions
                         .Where(m => m.taskId == t.id)
@@ -2336,6 +2491,492 @@ namespace TODOLISTAPI.Controllers
             }
         }
 
+        // ############################################################
+        // ##  RECURRING TASKS                                       ##
+        // ##                                                        ##
+        // ##  A series is created by POST api/Managment/task (or    ##
+        // ##  PUT api/Managment/{id}) with a RecurrenceType, and    ##
+        // ##  occurrences are generated by POST api/Task/{id}/done.  ##
+        // ##  The endpoints below only MANAGE the rule.             ##
+        // ############################################################
+
+        // ============================================================
+        // GET: api/Task/recurrence/{seriesId}
+        // Recurrence information for one series.
+        // Visible to the owner, an assignee, and group members.
+        // ============================================================
+        [HttpGet("recurrence/{seriesId:int}")]
+        public async Task<IActionResult> GetRecurrence(int seriesId)
+        {
+            try
+            {
+                var userId = GetCurrentUserId();
+
+                if (userId == null)
+                {
+                    return Unauthorized(new { success = false, message = "User is not authenticated." });
+                }
+
+                var series = await _context.TaskRecurrences
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(s => s.Id == seriesId);
+
+                if (series == null)
+                {
+                    return NotFound(new { success = false, message = "Recurring task not found." });
+                }
+
+                if (!await _recurrence.CanViewAsync(series, userId.Value, HttpContext.RequestAborted))
+                {
+                    return StatusCode(403, new { success = false, message = "You do not have access to this recurring task." });
+                }
+
+                var canManage = await _recurrence.CanManageAsync(series, userId.Value, HttpContext.RequestAborted);
+
+                var counts = await _context.Tasks
+                    .Where(t => t.RecurrenceSeriesId == series.Id)
+                    .GroupBy(t => t.Status)
+                    .Select(g => new { status = g.Key, count = g.Count() })
+                    .ToListAsync();
+
+                return Ok(new
+                {
+                    success = true,
+                    message = "Recurrence fetched successfully.",
+                    data = new
+                    {
+                        seriesId = series.Id,
+                        recurrenceType = series.RecurrenceType,
+                        daysOfWeek = TaskRecurrenceService.ParseDays(series.DaysOfWeek),
+                        dayOfMonth = series.DayOfMonth,
+                        description = TaskRecurrenceService.Describe(
+                            series.RecurrenceType, series.DaysOfWeek, series.DayOfMonth),
+                        isActive = series.IsActive,
+                        isTimeBased = series.IsTimeBased,
+                        dueTime = series.DueTime,
+                        startDate = series.StartDate,
+                        nextOccurrenceDate = series.NextOccurrenceDate,
+                        title = series.Title,
+                        descriptionText = series.Description,
+                        groupId = series.GroupId,
+                        createdBy = series.CreatedBy,
+                        assignedTo = series.AssignedTo,
+                        createdAt = series.CreatedAt,
+                        updatedAt = series.UpdatedAt,
+                        stoppedAt = series.StoppedAt,
+                        stoppedBy = series.StoppedBy,
+                        canManage,
+                        occurrenceCounts = counts
+                    }
+                });
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("GetRecurrence Error: " + ex.Message);
+                return StatusCode(500, new { success = false, message = "Failed to fetch recurrence." });
+            }
+        }
+
+        // ============================================================
+        // GET: api/Task/recurrence/{seriesId}/history
+        // Every occurrence of the series, newest first. Completed ones stay
+        // here forever — stopping recurrence never deletes history.
+        // ============================================================
+        [HttpGet("recurrence/{seriesId:int}/history")]
+        public async Task<IActionResult> GetRecurrenceHistory(int seriesId)
+        {
+            try
+            {
+                var userId = GetCurrentUserId();
+
+                if (userId == null)
+                {
+                    return Unauthorized(new { success = false, message = "User is not authenticated." });
+                }
+
+                var series = await _context.TaskRecurrences
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(s => s.Id == seriesId);
+
+                if (series == null)
+                {
+                    return NotFound(new { success = false, message = "Recurring task not found." });
+                }
+
+                if (!await _recurrence.CanViewAsync(series, userId.Value, HttpContext.RequestAborted))
+                {
+                    return StatusCode(403, new { success = false, message = "You do not have access to this recurring task." });
+                }
+
+                var occurrences = await _context.Tasks
+                    .AsNoTracking()
+                    .Where(t => t.RecurrenceSeriesId == series.Id)
+                    .OrderByDescending(t => t.OccurrenceDate)
+                    .ThenByDescending(t => t.Id)
+                    .Select(t => new
+                    {
+                        id = t.Id,
+                        title = t.Title,
+                        status = t.Status,
+                        dueDate = t.DueDate,
+                        dueTime = t.DueTime,
+                        isTimeBased = t.IsTimeBased,
+                        occurrenceDate = t.OccurrenceDate,
+                        groupId = t.GroupId,
+                        createdBy = t.CreatedBy,
+                        assignedTo = t.AssignedTo,
+                        createdAt = t.CreatedAt,
+                        updatedAt = t.UpdatedAt
+                    })
+                    .ToListAsync();
+
+                return Ok(new
+                {
+                    success = true,
+                    message = "Recurring task history fetched successfully.",
+                    count = occurrences.Count,
+                    description = TaskRecurrenceService.Describe(
+                        series.RecurrenceType, series.DaysOfWeek, series.DayOfMonth),
+                    isActive = series.IsActive,
+                    data = occurrences
+                });
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("GetRecurrenceHistory Error: " + ex.Message);
+                return StatusCode(500, new { success = false, message = "Failed to fetch recurring task history." });
+            }
+        }
+
+        // ============================================================
+        // PUT: api/Task/recurrence/{seriesId}
+        // Changes the RULE. Future occurrences follow the new schedule;
+        // completed / already generated occurrences are left alone.
+        // ============================================================
+        [HttpPut("recurrence/{seriesId:int}")]
+        public async Task<IActionResult> UpdateRecurrence(int seriesId, [FromBody] UpdateRecurrenceRequest request)
+        {
+            try
+            {
+                var userId = GetCurrentUserId();
+
+                if (userId == null)
+                {
+                    return Unauthorized(new { success = false, message = "User is not authenticated." });
+                }
+
+                if (request == null)
+                {
+                    return BadRequest(new { success = false, message = "Request body is required." });
+                }
+
+                var series = await _context.TaskRecurrences
+                    .FirstOrDefaultAsync(s => s.Id == seriesId);
+
+                if (series == null)
+                {
+                    return NotFound(new { success = false, message = "Recurring task not found." });
+                }
+
+                if (!await _recurrence.CanManageAsync(series, userId.Value, HttpContext.RequestAborted))
+                {
+                    return StatusCode(403, new { success = false, message = "Only the task owner or a group member can change this recurrence." });
+                }
+
+                var recurrenceType = TaskRecurrenceService.NormaliseType(request.RecurrenceType);
+
+                if (recurrenceType == null)
+                {
+                    return BadRequest(new { success = false, message = "RecurrenceType must be Daily, Weekly or Monthly." });
+                }
+
+                if (recurrenceType.Length == 0)
+                {
+                    return BadRequest(new { success = false, message = "Use POST api/Task/recurrence/{id}/stop to stop a recurrence." });
+                }
+
+                var days = (request.DaysOfWeek ?? new List<int>())
+                    .Distinct()
+                    .OrderBy(day => day)
+                    .ToList();
+
+                var ruleError = TaskRecurrenceService.ValidateRule(recurrenceType, days, request.DayOfMonth);
+
+                if (ruleError != null)
+                {
+                    return BadRequest(new { success = false, message = ruleError });
+                }
+
+                if (request.DueTime.HasValue && !series.IsTimeBased)
+                {
+                    return BadRequest(new { success = false, message = "A non-time-based recurring task cannot have a due time." });
+                }
+
+                var now = DateTime.Now;
+
+                series.RecurrenceType = recurrenceType;
+                series.DaysOfWeek = recurrenceType == TaskRecurrenceTypes.Weekly
+                    ? TaskRecurrenceService.FormatDays(days)
+                    : null;
+                series.DayOfMonth = recurrenceType == TaskRecurrenceTypes.Monthly
+                    ? request.DayOfMonth
+                    : null;
+
+                // Optional template edits — they only affect what FUTURE
+                // occurrences are built from.
+                if (!string.IsNullOrWhiteSpace(request.Title))
+                {
+                    if (request.Title.Trim().Length > 300)
+                    {
+                        return BadRequest(new { success = false, message = "Title must be 300 characters or fewer." });
+                    }
+
+                    series.Title = request.Title.Trim();
+                }
+
+                if (request.Description != null)
+                {
+                    series.Description = request.Description.Trim();
+                }
+
+                if (series.IsTimeBased)
+                {
+                    series.DueTime = request.DueTime ?? series.DueTime;
+                }
+
+                // Editing the rule always leaves the series running.
+                series.IsActive = true;
+                series.StoppedAt = null;
+                series.StoppedBy = null;
+                series.UpdatedAt = now;
+
+                var latest = await _recurrence.LatestOccurrenceDateAsync(series.Id, HttpContext.RequestAborted);
+
+                series.NextOccurrenceDate = TaskRecurrenceService.NextDate(
+                    series.RecurrenceType,
+                    series.DaysOfWeek,
+                    series.DayOfMonth,
+                    latest ?? DateOnly.FromDateTime(now),
+                    DateOnly.FromDateTime(now).AddDays(1));
+
+                await _context.SaveChangesAsync();
+
+                return Ok(new
+                {
+                    success = true,
+                    message = "Recurrence updated. Future occurrences follow the new schedule.",
+                    data = new
+                    {
+                        seriesId = series.Id,
+                        recurrenceType = series.RecurrenceType,
+                        daysOfWeek = TaskRecurrenceService.ParseDays(series.DaysOfWeek),
+                        dayOfMonth = series.DayOfMonth,
+                        description = TaskRecurrenceService.Describe(
+                            series.RecurrenceType, series.DaysOfWeek, series.DayOfMonth),
+                        isActive = series.IsActive,
+                        nextOccurrenceDate = series.NextOccurrenceDate,
+                        title = series.Title,
+                        dueTime = series.DueTime
+                    }
+                });
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("UpdateRecurrence Error: " + ex.Message);
+                return StatusCode(500, new { success = false, message = "Failed to update recurrence." });
+            }
+        }
+
+        // ============================================================
+        // POST: api/Task/recurrence/{seriesId}/stop
+        // Marks the series inactive. Nothing is deleted: completed
+        // occurrences stay in history and a pending occurrence keeps its
+        // place in the normal task workflow.
+        // ============================================================
+        [HttpPost("recurrence/{seriesId:int}/stop")]
+        public async Task<IActionResult> StopRecurrence(int seriesId)
+        {
+            try
+            {
+                var userId = GetCurrentUserId();
+
+                if (userId == null)
+                {
+                    return Unauthorized(new { success = false, message = "User is not authenticated." });
+                }
+
+                var series = await _context.TaskRecurrences
+                    .FirstOrDefaultAsync(s => s.Id == seriesId);
+
+                if (series == null)
+                {
+                    return NotFound(new { success = false, message = "Recurring task not found." });
+                }
+
+                if (!await _recurrence.CanManageAsync(series, userId.Value, HttpContext.RequestAborted))
+                {
+                    return StatusCode(403, new { success = false, message = "Only the task owner or a group member can stop this recurrence." });
+                }
+
+                if (!series.IsActive)
+                {
+                    return Ok(new
+                    {
+                        success = true,
+                        message = "This recurrence is already stopped.",
+                        data = new { seriesId = series.Id, isActive = false }
+                    });
+                }
+
+                series.IsActive = false;
+                series.StoppedAt = DateTime.Now;
+                series.StoppedBy = userId.Value;
+                series.NextOccurrenceDate = null;
+                series.UpdatedAt = DateTime.Now;
+
+                await _context.SaveChangesAsync();
+
+                var pendingCount = await _context.Tasks.CountAsync(t =>
+                    t.RecurrenceSeriesId == series.Id &&
+                    (t.Status == "Pending" || t.Status == "Snoozed"));
+
+                return Ok(new
+                {
+                    success = true,
+                    message = "Recurrence stopped. Existing tasks and history were kept.",
+                    data = new
+                    {
+                        seriesId = series.Id,
+                        isActive = false,
+                        pendingOccurrences = pendingCount
+                    }
+                });
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("StopRecurrence Error: " + ex.Message);
+                return StatusCode(500, new { success = false, message = "Failed to stop recurrence." });
+            }
+        }
+
+        // ============================================================
+        // POST: api/Task/recurrence/{seriesId}/resume
+        // Switches a stopped series back on and, when the series currently
+        // has no pending occurrence, creates the next one. Duplicate-proof:
+        // the unique index means a series can never own two occurrences for
+        // the same date.
+        // ============================================================
+        [HttpPost("recurrence/{seriesId:int}/resume")]
+        public async Task<IActionResult> ResumeRecurrence(int seriesId)
+        {
+            try
+            {
+                var userId = GetCurrentUserId();
+
+                if (userId == null)
+                {
+                    return Unauthorized(new { success = false, message = "User is not authenticated." });
+                }
+
+                await using var transaction = await _context.Database.BeginTransactionAsync(IsolationLevel.Serializable);
+
+                var series = await _context.TaskRecurrences
+                    .FirstOrDefaultAsync(s => s.Id == seriesId);
+
+                if (series == null)
+                {
+                    return NotFound(new { success = false, message = "Recurring task not found." });
+                }
+
+                if (!await _recurrence.CanManageAsync(series, userId.Value, HttpContext.RequestAborted))
+                {
+                    return StatusCode(403, new { success = false, message = "Only the task owner or a group member can resume this recurrence." });
+                }
+
+                var now = DateTime.Now;
+                var today = DateOnly.FromDateTime(now);
+
+                series.IsActive = true;
+                series.StoppedAt = null;
+                series.StoppedBy = null;
+                series.UpdatedAt = now;
+
+                var latest = await _recurrence.LatestOccurrenceDateAsync(series.Id, HttpContext.RequestAborted);
+
+                var nextDate = TaskRecurrenceService.NextDate(
+                    series.RecurrenceType,
+                    series.DaysOfWeek,
+                    series.DayOfMonth,
+                    latest ?? today,
+                    today.AddDays(1));
+
+                series.NextOccurrenceDate = nextDate;
+
+                await _context.SaveChangesAsync();
+
+                // Only create an occurrence when the series has nothing open,
+                // otherwise resuming would duplicate the pending task.
+                var hasOpenOccurrence = await _context.Tasks.AnyAsync(t =>
+                    t.RecurrenceSeriesId == series.Id &&
+                    (t.Status == "Pending" || t.Status == "Snoozed"));
+
+                Models.Task? generated = null;
+
+                if (!hasOpenOccurrence)
+                {
+                    generated = await _recurrence.GenerateForDateAsync(series, nextDate, HttpContext.RequestAborted);
+                }
+
+                await transaction.CommitAsync();
+
+                return Ok(new
+                {
+                    success = true,
+                    message = generated == null
+                        ? "Recurrence resumed. The next occurrence will be created when the current one is completed."
+                        : "Recurrence resumed and the next occurrence was scheduled.",
+                    data = new
+                    {
+                        seriesId = series.Id,
+                        isActive = true,
+                        nextOccurrenceDate = series.NextOccurrenceDate,
+                        generatedOccurrence = generated == null ? null : new
+                        {
+                            id = generated.Id,
+                            dueDate = generated.DueDate,
+                            dueTime = generated.DueTime,
+                            status = generated.Status
+                        }
+                    }
+                });
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("ResumeRecurrence Error: " + ex.Message);
+                return StatusCode(500, new { success = false, message = "Failed to resume recurrence." });
+            }
+        }
+
+    }
+
+    // ============================================================
+    // Body of PUT api/Task/recurrence/{seriesId}
+    // ============================================================
+    public class UpdateRecurrenceRequest
+    {
+        public string? RecurrenceType { get; set; }
+
+        [MaxLength(7)]
+        public List<int>? DaysOfWeek { get; set; }
+
+        public int? DayOfMonth { get; set; }
+
+        [StringLength(300)]
+        public string? Title { get; set; }
+
+        public string? Description { get; set; }
+
+        public TimeOnly? DueTime { get; set; }
     }
 
     public class SnoozeTaskRequest

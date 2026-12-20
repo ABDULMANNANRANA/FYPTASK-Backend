@@ -21,9 +21,13 @@ public partial class User
 
     public bool? IsActive { get; set; }
 
-    public double? LastLatitude { get; set; }
+    // These two columns are decimal in SQL Server, so the CLR type must be
+    // decimal as well. Mapping them as double made EF read the column with
+    // GetDouble() and throw InvalidCastException (Decimal -> Double) as soon as
+    // any user had a non-null last known location.
+    public decimal? LastLatitude { get; set; }
 
-    public double? LastLongitude { get; set; }
+    public decimal? LastLongitude { get; set; }
 
     public DateTime? LastLocationUpdatedAt { get; set; }
 

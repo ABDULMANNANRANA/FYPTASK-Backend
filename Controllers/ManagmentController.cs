@@ -1185,6 +1185,56 @@ namespace TODOLISTAPI.Controllers
                     return BadRequest(new { success = false, message = "Arrival tasks require a group, destination, and a radius of 100, 200, or 500 metres." });
                 }
 
+                // -------------------- recurrence (optional) --------------------
+                // Absent / null / "None" keeps the request exactly as it was
+                // before this feature existed: a one-off task, no series row.
+                // Absent field  -> "" (no series, the historical behaviour)
+                // Invalid value -> null -> rejected below.
+                var recurrenceType = model.RecurrenceType == null
+                    ? string.Empty
+                    : TaskRecurrenceService.NormaliseType(model.RecurrenceType);
+
+                if (recurrenceType == null)
+                {
+                    return BadRequest(new
+                    {
+                        success = false,
+                        message = "RecurrenceType must be Daily, Weekly, Monthly, or empty for a task that does not repeat."
+                    });
+                }
+
+                var recurrenceDays = (model.RecurrenceDaysOfWeek ?? new List<int>())
+                    .Distinct()
+                    .OrderBy(day => day)
+                    .ToList();
+
+                var isRecurring = recurrenceType.Length > 0;
+
+                if (isRecurring)
+                {
+                    // A group-arrival task is a single physical event: every
+                    // required member has to arrive at one place at one time.
+                    // Repeating it would also collide with the arrival
+                    // completion transaction, so it is refused here rather
+                    // than silently ignored.
+                    if (model.IsGroupArrival)
+                    {
+                        return BadRequest(new
+                        {
+                            success = false,
+                            message = "Arrival tasks cannot repeat. Create the arrival task without a recurrence rule."
+                        });
+                    }
+
+                    var ruleError = TaskRecurrenceService.ValidateRule(
+                        recurrenceType, recurrenceDays, model.RecurrenceDayOfMonth);
+
+                    if (ruleError != null)
+                    {
+                        return BadRequest(new { success = false, message = ruleError });
+                    }
+                }
+
                 if (!TryGetCurrentUserId(out int loggedInUserId))
                 {
                     return Unauthorized(new
@@ -1346,6 +1396,61 @@ namespace TODOLISTAPI.Controllers
                     UpdatedAt = DateTime.Now
                 };
 
+                // -------------------- recurrence series --------------------
+                // Created before the task so the first occurrence can point
+                // straight at its rule. Everything stays inside the same
+                // transaction as the task insert.
+                TaskRecurrence? series = null;
+
+                if (isRecurring)
+                {
+                    series = new TaskRecurrence
+                    {
+                        RecurrenceType = recurrenceType,
+                        DaysOfWeek = recurrenceType == TaskRecurrenceTypes.Weekly
+                            ? TaskRecurrenceService.FormatDays(recurrenceDays)
+                            : null,
+                        DayOfMonth = recurrenceType == TaskRecurrenceTypes.Monthly
+                            ? model.RecurrenceDayOfMonth
+                            : null,
+
+                        StartDate = model.DueDate!.Value,
+                        NextOccurrenceDate = TaskRecurrenceService.NextDate(
+                            recurrenceType,
+                            recurrenceType == TaskRecurrenceTypes.Weekly
+                                ? TaskRecurrenceService.FormatDays(recurrenceDays)
+                                : null,
+                            model.RecurrenceDayOfMonth,
+                            model.DueDate!.Value,
+                            DateOnly.FromDateTime(DateTime.Now).AddDays(1)),
+
+                        DueTime = isTimeBased ? model.DueTime : null,
+                        IsTimeBased = isTimeBased,
+                        IsActive = true,
+
+                        GroupId = model.GroupId,
+                        AssignedTo = assignedTo,
+                        CreatedBy = loggedInUserId,
+
+                        Title = task.Title,
+                        Description = task.Description,
+                        Latitude = task.Latitude,
+                        Longitude = task.Longitude,
+                        GeofenceRadiusMeters = task.GeofenceRadiusMeters,
+                        GeofenceEnabled = task.GeofenceEnabled,
+
+                        CreatedAt = DateTime.Now,
+                        UpdatedAt = DateTime.Now
+                    };
+
+                    _context.TaskRecurrences.Add(series);
+
+                    await _context.SaveChangesAsync();
+
+                    task.RecurrenceSeriesId = series.Id;
+                    task.OccurrenceDate = model.DueDate;
+                }
+
                 _context.Tasks.Add(task);
 
                 await _context.SaveChangesAsync();
@@ -1455,7 +1560,25 @@ namespace TODOLISTAPI.Controllers
                         createdBy = task.CreatedBy,
                         assignedTo = task.AssignedTo,
                         createdAt = task.CreatedAt,
-                        updatedAt = task.UpdatedAt
+                        updatedAt = task.UpdatedAt,
+
+                        // Recurring tasks only; null for a one-off task.
+                        recurrenceSeriesId = task.RecurrenceSeriesId,
+                        isRecurring = series != null,
+                        recurrence = series == null ? null : new
+                        {
+                            seriesId = series.Id,
+                            recurrenceType = series.RecurrenceType,
+                            daysOfWeek = TaskRecurrenceService.ParseDays(series.DaysOfWeek),
+                            dayOfMonth = series.DayOfMonth,
+                            isActive = series.IsActive,
+                            startDate = series.StartDate,
+                            nextOccurrenceDate = series.NextOccurrenceDate,
+                            dueTime = series.DueTime,
+                            description = TaskRecurrenceService.Describe(
+                                series.RecurrenceType, series.DaysOfWeek, series.DayOfMonth),
+                            groupId = series.GroupId
+                        }
                     }
                 });
             }
@@ -1620,6 +1743,145 @@ namespace TODOLISTAPI.Controllers
 
                 task.UpdatedAt = DateTime.Now;
 
+                // ================= RECURRENCE =================
+                // Editing a task never GENERATES an occurrence. It only
+                // changes the rule and the template that future occurrences
+                // are built from — completed history stays untouched.
+                var requestedRecurrence = request.RecurrenceType == null
+                    ? null
+                    : TaskRecurrenceService.NormaliseType(request.RecurrenceType);
+
+                if (request.RecurrenceType != null && requestedRecurrence == null)
+                {
+                    return BadRequest(new
+                    {
+                        success = false,
+                        message = "RecurrenceType must be Daily, Weekly, Monthly, or empty to stop repeating."
+                    });
+                }
+
+                var series = task.RecurrenceSeriesId.HasValue
+                    ? await _context.TaskRecurrences
+                        .FirstOrDefaultAsync(s => s.Id == task.RecurrenceSeriesId.Value)
+                    : null;
+
+                if (requestedRecurrence != null)
+                {
+                    if (requestedRecurrence.Length == 0)
+                    {
+                        // The edit screen's "Does not repeat" means STOP the
+                        // series: no further occurrences, history preserved.
+                        if (series != null && series.IsActive)
+                        {
+                            series.IsActive = false;
+                            series.StoppedAt = DateTime.Now;
+                            series.StoppedBy = currentUserId;
+                            series.NextOccurrenceDate = null;
+                            series.UpdatedAt = DateTime.Now;
+                        }
+                    }
+                    else
+                    {
+                        if (task.IsGroupArrival)
+                        {
+                            return BadRequest(new
+                            {
+                                success = false,
+                                message = "Arrival tasks cannot repeat."
+                            });
+                        }
+
+                        var updatedDays = (request.RecurrenceDaysOfWeek ?? new List<int>())
+                            .Distinct()
+                            .OrderBy(day => day)
+                            .ToList();
+
+                        var ruleError = TaskRecurrenceService.ValidateRule(
+                            requestedRecurrence, updatedDays, request.RecurrenceDayOfMonth);
+
+                        if (ruleError != null)
+                        {
+                            return BadRequest(new { success = false, message = ruleError });
+                        }
+
+                        if (series == null)
+                        {
+                            // This task was created as a one-off and is being
+                            // turned into a series now. It becomes occurrence 1.
+                            series = new TaskRecurrence
+                            {
+                                StartDate = task.DueDate ?? DateOnly.FromDateTime(DateTime.Now),
+                                CreatedAt = DateTime.Now,
+                                CreatedBy = currentUserId,
+                                GroupId = task.GroupId,
+                                AssignedTo = task.AssignedTo,
+                                Title = task.Title,
+                                Description = task.Description
+                            };
+
+                            _context.TaskRecurrences.Add(series);
+
+                            task.RecurrenceSeries = series;
+                            task.OccurrenceDate ??= task.DueDate;
+                        }
+
+                        series.RecurrenceType = requestedRecurrence;
+                        series.DaysOfWeek = requestedRecurrence == TaskRecurrenceTypes.Weekly
+                            ? TaskRecurrenceService.FormatDays(updatedDays)
+                            : null;
+                        series.DayOfMonth = requestedRecurrence == TaskRecurrenceTypes.Monthly
+                            ? request.RecurrenceDayOfMonth
+                            : null;
+                        series.IsActive = true;
+                        series.StoppedAt = null;
+                        series.StoppedBy = null;
+                        series.UpdatedAt = DateTime.Now;
+
+                        // Future occurrences follow the NEW rule. The date is
+                        // recalculated from the newest occurrence in the
+                        // series, never from a fixed offset.
+                        var latestOccurrence = task.OccurrenceDate ?? task.DueDate;
+
+                        if (series.Id != 0)
+                        {
+                            var storedLatest = await _context.Tasks
+                                .Where(t => t.RecurrenceSeriesId == series.Id)
+                                .OrderByDescending(t => t.OccurrenceDate)
+                                .Select(t => t.OccurrenceDate)
+                                .FirstOrDefaultAsync();
+
+                            if (storedLatest.HasValue &&
+                                (!latestOccurrence.HasValue || storedLatest.Value > latestOccurrence.Value))
+                            {
+                                latestOccurrence = storedLatest;
+                            }
+                        }
+
+                        series.NextOccurrenceDate = TaskRecurrenceService.NextDate(
+                            series.RecurrenceType,
+                            series.DaysOfWeek,
+                            series.DayOfMonth,
+                            latestOccurrence ?? DateOnly.FromDateTime(DateTime.Now),
+                            DateOnly.FromDateTime(DateTime.Now).AddDays(1));
+                    }
+                }
+
+                // Keep the template in step with what the user just typed, so
+                // the NEXT occurrence carries the edited title, description,
+                // time and place. Already generated occurrences are untouched.
+                if (series != null)
+                {
+                    series.Title = task.Title;
+                    series.Description = task.Description;
+                    series.IsTimeBased = task.IsTimeBased;
+                    series.DueTime = task.IsTimeBased ? task.DueTime : null;
+                    series.Latitude = task.Latitude;
+                    series.Longitude = task.Longitude;
+                    series.GeofenceRadiusMeters = task.GeofenceRadiusMeters;
+                    series.GeofenceEnabled = task.GeofenceEnabled;
+                    series.UpdatedAt = DateTime.Now;
+                }
+
                 var editor = await _context.Users.AsNoTracking()
                     .FirstOrDefaultAsync(u => u.Id == currentUserId);
 
@@ -1675,7 +1937,24 @@ namespace TODOLISTAPI.Controllers
                         status = task.Status,
                         createdBy = task.CreatedBy,
                         assignedTo = task.AssignedTo,
-                        updatedAt = task.UpdatedAt
+                        updatedAt = task.UpdatedAt,
+
+                        recurrenceSeriesId = task.RecurrenceSeriesId,
+                        isRecurring = series != null,
+                        recurrence = series == null ? null : new
+                        {
+                            seriesId = series.Id,
+                            recurrenceType = series.RecurrenceType,
+                            daysOfWeek = TaskRecurrenceService.ParseDays(series.DaysOfWeek),
+                            dayOfMonth = series.DayOfMonth,
+                            isActive = series.IsActive,
+                            startDate = series.StartDate,
+                            nextOccurrenceDate = series.NextOccurrenceDate,
+                            dueTime = series.DueTime,
+                            description = TaskRecurrenceService.Describe(
+                                series.RecurrenceType, series.DaysOfWeek, series.DayOfMonth),
+                            groupId = series.GroupId
+                        }
                     }
                 });
             }
@@ -2261,6 +2540,18 @@ namespace TODOLISTAPI.Controllers
         public string? DestinationName { get; set; }
 
         public string? DestinationAddress { get; set; }
+
+        // -------------------- recurrence (all optional) --------------------
+        // Omitted / null / "None" => the task does not repeat, which is the
+        // behaviour every existing caller already gets.
+        public string? RecurrenceType { get; set; }
+
+        // ISO weekdays, 1 = Monday ... 7 = Sunday. Used by Weekly only.
+        [MaxLength(7)]
+        public List<int>? RecurrenceDaysOfWeek { get; set; }
+
+        // 1..31. Used by Monthly only; shorter months clamp to their last day.
+        public int? RecurrenceDayOfMonth { get; set; }
     }
 
     public class CreateGroupRequest
@@ -2312,6 +2603,18 @@ namespace TODOLISTAPI.Controllers
         public int? GeofenceRadiusMeters { get; set; }
 
         public bool? GeofenceEnabled { get; set; }
+
+        // -------------------- recurrence (all optional) --------------------
+        // null  => leave the recurrence rule exactly as it is (every
+        //          existing client keeps its current behaviour)
+        // ""    => stop the series (history is kept, see StopRecurrence)
+        // Daily/Weekly/Monthly => apply the new rule to FUTURE occurrences
+        public string? RecurrenceType { get; set; }
+
+        [MaxLength(7)]
+        public List<int>? RecurrenceDaysOfWeek { get; set; }
+
+        public int? RecurrenceDayOfMonth { get; set; }
     }
 
     public class ForwardTaskRequest

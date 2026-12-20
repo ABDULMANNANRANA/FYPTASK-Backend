@@ -67,6 +67,30 @@ public partial class Task
 
     public DateTime? ArrivalNotifiedAt { get; set; }
 
+    // ============================================================
+    // RECURRING TASKS
+    //
+    // Both columns are NULL for every task that does not repeat, so the
+    // whole existing schema and every existing query behave exactly as
+    // before. A generated occurrence is an ordinary Tasks row that simply
+    // also carries:
+    //
+    //   RecurrenceSeriesId -> the rule it came from (Models/TaskRecurrence)
+    //   OccurrenceDate     -> the calendar date this occurrence represents
+    //                         (DueDate can be edited by the user, this one
+    //                         is the schedule's own identity for the row and
+    //                         backs the unique index that makes duplicate
+    //                         generation impossible)
+    //
+    // Generation itself lives in Services/TaskRecurrenceService.cs and is
+    // called from POST api/Task/{id}/done.
+    // ============================================================
+    public int? RecurrenceSeriesId { get; set; }
+
+    public DateOnly? OccurrenceDate { get; set; }
+
+    public virtual TaskRecurrence? RecurrenceSeries { get; set; }
+
     public virtual User? AssignedToNavigation { get; set; }
 
     public virtual User CreatedByNavigation { get; set; } = null!;

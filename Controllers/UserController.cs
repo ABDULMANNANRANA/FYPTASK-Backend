@@ -399,10 +399,13 @@ namespace TODOLISTAPI.Controllers
 
                 if (dto.Accuracy.HasValue && (!double.IsFinite(dto.Accuracy.Value) || dto.Accuracy.Value < 0))
                     return BadRequest(new { success = false, message = "Accuracy must be finite and non-negative." });
+
                 var reportedAt = DateTime.Now;
 
-                user.LastLatitude = dto.Latitude;
-                user.LastLongitude = dto.Longitude;
+                // Users.LastLatitude / LastLongitude are decimal(9, 6): round to the
+                // stored precision so the value we return matches what is saved.
+                user.LastLatitude = Math.Round((decimal)dto.Latitude, 6);
+                user.LastLongitude = Math.Round((decimal)dto.Longitude, 6);
                 user.LastLocationUpdatedAt = reportedAt;
 
                 await _context.SaveChangesAsync();

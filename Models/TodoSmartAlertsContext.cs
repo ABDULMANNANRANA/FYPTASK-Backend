@@ -33,6 +33,8 @@ public partial class TodoSmartAlertsContext : DbContext
 
     public virtual DbSet<TaskMention> TaskMentions { get; set; }
 
+    public virtual DbSet<TaskRecurrence> TaskRecurrences { get; set; }
+
     public virtual DbSet<TaskRequiredMember> TaskRequiredMembers { get; set; }
 
     public virtual DbSet<TaskDemoTrip> TaskDemoTrips { get; set; }
@@ -273,6 +275,79 @@ public partial class TodoSmartAlertsContext : DbContext
                 .HasForeignKey(d => d.GroupId)
                 .OnDelete(DeleteBehavior.SetNull)
                 .HasConstraintName("FK_Tasks_Group");
+
+            // -------- RECURRING TASKS --------
+            // Both columns are nullable, so no existing row changes.
+            entity.HasIndex(e => new { e.RecurrenceSeriesId, e.OccurrenceDate })
+                .IsUnique()
+                .HasDatabaseName("UX_Tasks_Recurrence_Occurrence")
+                .HasFilter("[RecurrenceSeriesId] IS NOT NULL AND [OccurrenceDate] IS NOT NULL");
+
+            entity.HasIndex(e => e.RecurrenceSeriesId)
+                .HasDatabaseName("IX_Tasks_RecurrenceSeriesId");
+
+            entity.HasOne(d => d.RecurrenceSeries).WithMany(p => p.Tasks)
+                .HasForeignKey(d => d.RecurrenceSeriesId)
+                .OnDelete(DeleteBehavior.SetNull)
+                .HasConstraintName("FK_Tasks_RecurrenceSeries");
+        });
+
+        modelBuilder.Entity<TaskRecurrence>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("PK_TaskRecurrences");
+
+            entity.ToTable("TaskRecurrences");
+
+            entity.Property(e => e.RecurrenceType)
+                .HasMaxLength(20)
+                .IsUnicode(false)
+                .IsRequired();
+
+            entity.Property(e => e.DaysOfWeek)
+                .HasMaxLength(20)
+                .IsUnicode(false);
+
+            entity.Property(e => e.Title)
+                .HasMaxLength(300)
+                .IsUnicode(false)
+                .IsRequired();
+
+            entity.Property(e => e.Description).IsUnicode(false);
+
+            entity.Property(e => e.Latitude).HasColumnType("decimal(10, 7)");
+            entity.Property(e => e.Longitude).HasColumnType("decimal(10, 7)");
+            entity.Property(e => e.GeofenceRadiusMeters).HasDefaultValue(200);
+            entity.Property(e => e.GeofenceEnabled).HasDefaultValue(true);
+            entity.Property(e => e.IsTimeBased).HasDefaultValue(true);
+            entity.Property(e => e.IsActive).HasDefaultValue(true);
+
+            entity.Property(e => e.CreatedAt)
+                .HasDefaultValueSql("(getdate())")
+                .HasColumnType("datetime");
+            entity.Property(e => e.UpdatedAt)
+                .HasDefaultValueSql("(getdate())")
+                .HasColumnType("datetime");
+            entity.Property(e => e.StoppedAt).HasColumnType("datetime");
+
+            // One rule per series owner: keeps "stop"/"resume" fast without
+            // constraining how a series may evolve.
+            entity.HasIndex(e => new { e.GroupId, e.IsActive })
+                .HasDatabaseName("IX_TaskRecurrences_Group_Active");
+
+            entity.HasIndex(e => new { e.CreatedBy, e.AssignedTo })
+                .HasDatabaseName("IX_TaskRecurrences_Owner");
+
+            entity.HasOne(d => d.Group)
+                .WithMany()
+                .HasForeignKey(d => d.GroupId)
+                .OnDelete(DeleteBehavior.SetNull)
+                .HasConstraintName("FK_TaskRecurrences_Group");
+
+            entity.HasOne(d => d.CreatedByNavigation)
+                .WithMany()
+                .HasForeignKey(d => d.CreatedBy)
+                .OnDelete(DeleteBehavior.ClientSetNull)
+                .HasConstraintName("FK_TaskRecurrences_CreatedBy");
         });
 
         modelBuilder.Entity<TaskMention>(entity =>
@@ -340,6 +415,14 @@ public partial class TodoSmartAlertsContext : DbContext
                 .IsUnicode(false);
             entity.Property(e => e.IsActive).HasDefaultValue(true);
             entity.Property(e => e.LastLocationUpdatedAt).HasColumnType("datetime");
+
+            // Users.LastLatitude / LastLongitude are decimal columns. Declaring the
+            // type keeps the generated SQL parameter at the stored precision; the
+            // CLR type on User is decimal as well so EF reads the column with
+            // GetDecimal() instead of GetDouble().
+            entity.Property(e => e.LastLatitude).HasColumnType("decimal(9, 6)");
+            entity.Property(e => e.LastLongitude).HasColumnType("decimal(9, 6)");
+
             entity.Property(e => e.LastName)
                 .HasMaxLength(100)
                 .IsUnicode(false);
