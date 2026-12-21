@@ -525,6 +525,45 @@ namespace TODOLISTAPI.Migrations
                 b.ToTable("TaskAttachments", (string)null);
             });
 
+            modelBuilder.Entity("TODOLISTAPI.Models.TaskComment", b =>
+            {
+                b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                b.Property<string>("CommentText")
+                    .IsRequired()
+                    .HasMaxLength(2000)
+                    .IsUnicode(true)
+                    .HasColumnType("nvarchar(2000)");
+
+                b.Property<DateTime>("CreatedAt")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("datetime")
+                    .HasDefaultValueSql("(getdate())");
+
+                b.Property<int>("TaskId")
+                    .HasColumnType("int");
+
+                b.Property<DateTime?>("UpdatedAt")
+                    .HasColumnType("datetime");
+
+                b.Property<int>("UserId")
+                    .HasColumnType("int");
+
+                b.HasKey("Id")
+                    .HasName("PK_TaskComments");
+
+                b.HasIndex("UserId");
+
+                b.HasIndex("TaskId", "CreatedAt")
+                    .HasDatabaseName("IX_TaskComments_Task_CreatedAt");
+
+                b.ToTable("TaskComments", (string)null);
+            });
+
             modelBuilder.Entity("TODOLISTAPI.Models.TaskDemoTrip", b =>
             {
                 b.Property<int>("TaskId")
@@ -1173,6 +1212,27 @@ namespace TODOLISTAPI.Migrations
                 b.Navigation("UploadedByNavigation");
             });
 
+            modelBuilder.Entity("TODOLISTAPI.Models.TaskComment", b =>
+            {
+                b.HasOne("TODOLISTAPI.Models.Task", "Task")
+                    .WithMany("Comments")
+                    .HasForeignKey("TaskId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired()
+                    .HasConstraintName("FK_TaskComments_Task");
+
+                b.HasOne("TODOLISTAPI.Models.User", "User")
+                    .WithMany("TaskComments")
+                    .HasForeignKey("UserId")
+                    .OnDelete(DeleteBehavior.NoAction)
+                    .IsRequired()
+                    .HasConstraintName("FK_TaskComments_User");
+
+                b.Navigation("Task");
+
+                b.Navigation("User");
+            });
+
             modelBuilder.Entity("TODOLISTAPI.Models.TaskDemoTrip", b =>
             {
                 b.HasOne("TODOLISTAPI.Models.Task", "Task")
@@ -1328,6 +1388,7 @@ namespace TODOLISTAPI.Migrations
             modelBuilder.Entity("TODOLISTAPI.Models.Task", b =>
             {
                 b.Navigation("Attachments");
+                b.Navigation("Comments");
 
                 b.Navigation("ForwardedTasks");
 
@@ -1373,6 +1434,7 @@ namespace TODOLISTAPI.Migrations
                 b.Navigation("TaskAssignedToNavigations");
 
                 b.Navigation("TaskAttachments");
+                b.Navigation("TaskComments");
 
                 b.Navigation("TaskCreatedByNavigations");
 

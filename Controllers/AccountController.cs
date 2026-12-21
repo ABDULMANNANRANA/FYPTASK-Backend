@@ -4,7 +4,6 @@ using System.ComponentModel.DataAnnotations;
 
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
@@ -25,8 +24,12 @@ public class AccountController(TodoSmartAlertsContext context) : ControllerBase
     {
         var user = await context.Users.AsNoTracking()
             .Where(u => u.Id == CurrentUserId && u.IsActive == true)
-            .Select(u => new { userId = u.Id, fullName = (u.FirstName + " " + u.LastName).Trim(),
-                email = u.Email, phoneNumber = u.PhoneNumber }).SingleOrDefaultAsync();
+            .Select(u => new {
+                userId = u.Id,
+                fullName = (u.FirstName + " " + u.LastName).Trim(),
+                email = u.Email,
+                phoneNumber = u.PhoneNumber
+            }).SingleOrDefaultAsync();
         return user == null ? Unauthorized(new { success = false, message = "Account unavailable. Please sign in again." })
             : Ok(new { success = true, data = user });
     }
@@ -38,19 +41,20 @@ public class AccountController(TodoSmartAlertsContext context) : ControllerBase
         var user = await context.Users.AsNoTracking()
             .SingleOrDefaultAsync(u => u.Id == CurrentUserId && u.IsActive == true);
         if (user == null) return Unauthorized(new { success = false, message = "Account unavailable. Please sign in again." });
-        var hasher = new PasswordHasher<User>();
-        var verified = PasswordVerificationResult.Failed;
-        try { verified = hasher.VerifyHashedPassword(user, user.Password, request.CurrentPassword); }
-        catch (FormatException) { /* Never accept plaintext password values. */ }
-        if (verified == PasswordVerificationResult.Failed)
+        // Passwords are stored in plaintext by Register/Login (see AuthController.cs:
+        // "Password = request.Password" and "x.Password == request.Password"), so Change Password must
+        // verify and store plaintext too. Previously this used PasswordHasher: verification always failed
+        // for plaintext users, and any hashed value saved here could never match Login afterwards.
+        // NOTE: plaintext storage is insecure and is kept only for consistency with the existing
+        // Register/Login flow (FYP scope). The proper fix is to hash in all three places together.
+        if (!string.Equals(user.Password, request.CurrentPassword, StringComparison.Ordinal))
             return BadRequest(new { success = false, message = "Current password is incorrect." });
         if (request.NewPassword == request.CurrentPassword)
             return BadRequest(new { success = false, message = "Choose a different new password." });
-        var oldHash = user.Password;
-        var newHash = hasher.HashPassword(user, request.NewPassword);
+        var oldPassword = user.Password;
         // Only the authenticated user's password changes. A concurrent change must not be overwritten.
-        var changed = await context.Users.Where(u => u.Id == user.Id && u.Password == oldHash && u.IsActive == true)
-            .ExecuteUpdateAsync(update => update.SetProperty(u => u.Password, newHash));
+        var changed = await context.Users.Where(u => u.Id == user.Id && u.Password == oldPassword && u.IsActive == true)
+            .ExecuteUpdateAsync(update => update.SetProperty(u => u.Password, request.NewPassword));
         return changed == 1 ? Ok(new { success = true, message = "Password changed successfully." })
             : Conflict(new { success = false, message = "Account changed. Please sign in again before retrying." });
     }

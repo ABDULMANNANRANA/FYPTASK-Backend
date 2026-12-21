@@ -50,6 +50,9 @@ public partial class User
     // Attachments this user uploaded (see Models/TaskAttachment.cs).
     public virtual ICollection<TaskAttachment> TaskAttachments { get; set; } = new List<TaskAttachment>();
 
+    // Comments this user has written on tasks (see Models/TaskComment.cs).
+    public virtual ICollection<TaskComment> TaskComments { get; set; } = new List<TaskComment>();
+
     public virtual ICollection<TaskMention> TaskMentionMentionedByNavigations { get; set; } = new List<TaskMention>();
 
     public virtual ICollection<TaskMention> TaskMentionMentionedUsers { get; set; } = new List<TaskMention>();

@@ -60,6 +60,10 @@ public partial class Task
     // Models/TaskAttachment.cs.
     public virtual ICollection<TaskAttachment> Attachments { get; set; } = new List<TaskAttachment>();
 
+    // Comments / discussion on this task (personal: owner only;
+    // group: live members only — decided per request, see TaskController).
+    public virtual ICollection<TaskComment> Comments { get; set; } = new List<TaskComment>();
+
     public virtual User? AssignedToNavigation { get; set; }
 
     public virtual User CreatedByNavigation { get; set; } = null!;

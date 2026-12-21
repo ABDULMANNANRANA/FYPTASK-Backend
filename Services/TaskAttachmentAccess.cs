@@ -90,8 +90,27 @@ public sealed class TaskAttachmentAccess
             return task.CreatedBy == userId ? AttachmentAccess.Upload : AttachmentAccess.None;
         }
 
-        // GROUP TASK — the creator or a currently live member.
-        var canRead = await IsLiveGroupParticipantAsync(task.GroupId.Value, task.CreatedBy, userId, cancellationToken);
+        // GROUP TASK — the group's creator or a currently live member.
+        //
+        // The creator checked here is the GROUP's creator (GroupsUsers.CreatedBy),
+        // not the task's creator (Tasks.CreatedBy). Those are different people
+        // whenever one member creates a task inside somebody else's group.
+        // Using the task creator was a bug: the real group creator lost access
+        // to a task they did not personally create, which is exactly the
+        // opposite of what the feature spec says.
+        var groupCreatedBy = await _context.GroupsUsers
+            .AsNoTracking()
+            .Where(g => g.Id == task.GroupId.Value)
+            .Select(g => (int?)g.CreatedBy)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        // A group whose row has gone missing has no creator to fall back on;
+        // in that case only live GroupMembers rows grant access.
+        var canRead = await IsLiveGroupParticipantAsync(
+            task.GroupId.Value,
+            groupCreatedBy ?? -1,
+            userId,
+            cancellationToken);
 
         return canRead ? AttachmentAccess.Upload : AttachmentAccess.None;
     }

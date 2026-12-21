@@ -1343,3 +1343,113 @@ SET IDENTITY_INSERT UserSettings OFF;
 GO
 
 SELECT * FROM UserSettings;
+SELECT * FROM dbo.Users;
+
+
+SELECT COLUMN_NAME, DATA_TYPE, NUMERIC_PRECISION, NUMERIC_SCALE
+FROM INFORMATION_SCHEMA.COLUMNS
+WHERE TABLE_NAME = 'Users';
+
+ALTER TABLE dbo.Users ALTER COLUMN LastLatitude  float NULL;
+ALTER TABLE dbo.Users ALTER COLUMN LastLongitude float NULL;
+SELECT Id, Email, LastLatitude, LastLongitude FROM dbo.Users;
+
+
+
+
+
+
+
+
+
+SET NOCOUNT ON;
+
+PRINT '--- before -------------------------------------------------';
+SELECT COLUMN_NAME, DATA_TYPE, NUMERIC_PRECISION, NUMERIC_SCALE
+FROM INFORMATION_SCHEMA.COLUMNS
+WHERE TABLE_NAME = 'Users' AND COLUMN_NAME IN ('LastLatitude', 'LastLongitude');
+
+/* Align both columns with the EF model (decimal(9, 6)).
+   Values are only rounded, never lost; NULLs stay NULL. */
+ALTER TABLE dbo.Users ALTER COLUMN LastLatitude  decimal(9, 6) NULL;
+ALTER TABLE dbo.Users ALTER COLUMN LastLongitude decimal(9, 6) NULL;
+
+PRINT '--- after --------------------------------------------------';
+SELECT COLUMN_NAME, DATA_TYPE, NUMERIC_PRECISION, NUMERIC_SCALE
+FROM INFORMATION_SCHEMA.COLUMNS
+WHERE TABLE_NAME = 'Users' AND COLUMN_NAME IN ('LastLatitude', 'LastLongitude');
+
+SELECT Id, Email, LastLatitude, LastLongitude, LastLocationUpdatedAt FROM dbo.Users ORDER BY Id;
+
+
+
+
+
+-- 1. The rules (one row per recurring series)
+SELECT * FROM TaskRecurrences;
+
+-- 2. Only the active ones
+SELECT * FROM TaskRecurrences WHERE IsActive = 1;
+
+-- 3. The stopped ones
+SELECT * FROM TaskRecurrences WHERE IsActive = 0;
+
+-- 4. All tasks that belong to a recurring series (the occurrences)
+SELECT * FROM Tasks WHERE RecurrenceSeriesId IS NOT NULL;
+
+-- 5. One series and all of its occurrences
+SELECT * FROM Tasks WHERE RecurrenceSeriesId = 1;      -- change 1 to your series id
+
+-- 6. Personal recurring tasks only
+SELECT * FROM TaskRecurrences WHERE GroupId IS NULL;
+
+-- 7. Group recurring tasks only
+SELECT * FROM TaskRecurrences WHERE GroupId IS NOT NULL;
+
+-- 8. Weekly / Monthly rules
+SELECT * FROM TaskRecurrences WHERE RecurrenceType = 'Weekly';
+SELECT * FROM TaskRecurrences WHERE RecurrenceType = 'Monthly';
+
+-- 9. Notifications created for generated occurrences
+SELECT * FROM Notifications
+WHERE TaskId IN (SELECT Id FROM Tasks WHERE RecurrenceSeriesId IS NOT NULL);
+
+-- 10. Proof the migration is recorded
+SELECT * FROM __EFMigrationsHistory WHERE MigrationId LIKE '%Recurrence%';
+
+
+
+
+
+
+
+
+
+CREATE TABLE TaskAttachments (
+    Id               int IDENTITY(1,1) PRIMARY KEY,
+    TaskId           int NOT NULL,
+    UploadedBy       int NOT NULL,
+    OriginalFileName nvarchar(255) NOT NULL,
+    StoredFileName   varchar(255) NOT NULL UNIQUE,
+    FileExtension    varchar(20) NOT NULL,
+    ContentType      varchar(100) NOT NULL,
+    FileSize         bigint NOT NULL,
+    FilePath         nvarchar(500) NOT NULL,
+    UploadedAt       datetime NOT NULL DEFAULT GETDATE(),
+    FOREIGN KEY (TaskId)     REFERENCES Tasks(Id) ON DELETE CASCADE,
+    FOREIGN KEY (UploadedBy) REFERENCES Users(Id)
+);
+GO
+
+CREATE INDEX IX_TaskAttachments_Task_UploadedAt ON TaskAttachments(TaskId, UploadedAt);
+CREATE INDEX IX_TaskAttachments_UploadedBy      ON TaskAttachments(UploadedBy);
+GO
+select * from TaskAttachments
+
+
+
+
+
+IF NOT EXISTS (SELECT 1 FROM __EFMigrationsHistory WHERE MigrationId = N'20261220171238_AddTaskAttachments')
+INSERT INTO __EFMigrationsHistory (MigrationId, ProductVersion)
+VALUES (N'20261220171238_AddTaskAttachments', N'9.0.18');

@@ -34,6 +34,9 @@ public partial class TodoSmartAlertsContext : DbContext
     // Task Attachments (images / PDFs on personal and group tasks).
     public virtual DbSet<TaskAttachment> TaskAttachments { get; set; }
 
+    // Task Comments (discussion on personal and group tasks).
+    public virtual DbSet<TaskComment> TaskComments { get; set; }
+
     public virtual DbSet<TaskMention> TaskMentions { get; set; }
 
     public virtual DbSet<TaskRecurrence> TaskRecurrences { get; set; }
@@ -667,6 +670,59 @@ public partial class TodoSmartAlertsContext : DbContext
                 .HasForeignKey(d => d.UploadedBy)
                 .OnDelete(DeleteBehavior.NoAction)
                 .HasConstraintName("FK_TaskAttachments_UploadedBy");
+        });
+
+        // ============================================================
+        // TASK COMMENTS
+        // ============================================================
+        // One table for both personal and group tasks; the task's
+        // GroupId decides which, so nothing about the task is copied.
+        //
+        //   TaskId -> Tasks : CASCADE (a deleted task's comments go
+        //             with it)
+        //   UserId -> Users : NO ACTION (users are deactivated, not
+        //             deleted, in this schema; NO ACTION also avoids
+        //             multiple cascade paths in SQL Server — the same
+        //             choice as TaskAttachments above)
+        //
+        // The composite index matches the one real query shape:
+        // "all comments of one task, oldest first".
+        //
+        // CreatedAt uses the schema-wide datetime + (getdate())
+        // convention (see Tasks.CreatedAt). UpdatedAt is nullable
+        // with no default: NULL means "never edited".
+        // ============================================================
+        modelBuilder.Entity<TaskComment>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("PK_TaskComments");
+
+            entity.ToTable("TaskComments");
+
+            entity.Property(e => e.CommentText)
+                .HasMaxLength(2000)
+                .IsUnicode(true);
+
+            entity.Property(e => e.CreatedAt)
+                .HasColumnType("datetime")
+                .HasDefaultValueSql("(getdate())");
+
+            entity.Property(e => e.UpdatedAt)
+                .HasColumnType("datetime");
+
+            entity.HasIndex(e => new { e.TaskId, e.CreatedAt })
+                .HasDatabaseName("IX_TaskComments_Task_CreatedAt");
+
+            entity.HasOne(d => d.Task)
+                .WithMany(p => p.Comments)
+                .HasForeignKey(d => d.TaskId)
+                .OnDelete(DeleteBehavior.Cascade)
+                .HasConstraintName("FK_TaskComments_Task");
+
+            entity.HasOne(d => d.User)
+                .WithMany(p => p.TaskComments)
+                .HasForeignKey(d => d.UserId)
+                .OnDelete(DeleteBehavior.NoAction)
+                .HasConstraintName("FK_TaskComments_User");
         });
 
         OnModelCreatingPartial(modelBuilder);

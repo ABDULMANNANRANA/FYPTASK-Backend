@@ -2999,6 +2999,560 @@ namespace TODOLISTAPI.Controllers
             }
         }
 
+        // ============================================================
+        // TASK COMMENTS / DISCUSSION
+        // ------------------------------------------------------------
+        // One set of endpoints for BOTH kinds of task, backed by the
+        // single TaskComments table. Which kind a task is comes from
+        // Tasks.GroupId (NULL = personal, NOT NULL = group):
+        //
+        //   Personal task  -> only its creator (CreatedBy) may read
+        //                     or write comments. This is the same
+        //                     "task owner" definition the attachments
+        //                     feature uses, so both agree.
+        //   Group task     -> the task's creator, the group's
+        //                     creator, or a CURRENTLY LIVE group
+        //                     member. "Live" is TemporaryMembers'
+        //                     rule (WhereLive): a 24-hour temporary
+        //                     member loses access the moment the
+        //                     window ends, and a removed member has
+        //                     no GroupMembers row at all.
+        //
+        // Editing/deleting additionally requires being the comment's
+        // author — and still having task access (a member who has
+        // left the group cannot tidy up old comments either,
+        // mirroring TaskAttachmentsController.Delete).
+        //
+        // A new GROUP comment creates one "TaskComment" notification
+        // per other authorized member, inside the same transaction
+        // as the comment itself: written together or not at all.
+        // Personal comments, edits and deletes never notify anyone.
+        // ============================================================
+
+        private const int CommentMaxLength = 2000;
+
+        /// <summary>
+        /// May this user participate in this task's discussion at all?
+        /// Decided here on the server for every operation; the app
+        /// hiding buttons is never trusted.
+        /// </summary>
+        private async Task<bool> CanAccessTaskCommentsAsync(
+            int? groupId,
+            int taskCreatedBy,
+            int userId,
+            CancellationToken cancellationToken)
+        {
+            if (groupId == null)
+            {
+                // PERSONAL TASK — its creator and nobody else, even
+                // if the task was assigned to someone else.
+                return taskCreatedBy == userId;
+            }
+
+            // GROUP TASK — the task's creator ...
+            if (taskCreatedBy == userId)
+            {
+                return true;
+            }
+
+            // ... the group's creator (ManagmentController's
+            // AccessibleGroupIds allows them in even without a
+            // GroupMembers row) ...
+            var isGroupCreator = await _context.GroupsUsers
+                .AsNoTracking()
+                .AnyAsync(g => g.Id == groupId.Value && g.CreatedBy == userId, cancellationToken);
+
+            if (isGroupCreator)
+            {
+                return true;
+            }
+
+            // ... or a currently live member of the group.
+            var utcNow = TemporaryMembers.NowUtc();
+
+            return await _context.GroupMembers
+                .AsNoTracking()
+                .Where(m => m.GroupId == groupId.Value && m.UserId == userId)
+                .WhereLive(utcNow)
+                .AnyAsync(cancellationToken);
+        }
+
+        /// <summary>
+        /// Comment text rules shared by create and edit: trimmed,
+        /// non-empty, at most CommentMaxLength characters.
+        /// Returns the error message, or null when the text is usable.
+        /// </summary>
+        private static string? ValidateCommentText(string? commentText)
+        {
+            if (string.IsNullOrWhiteSpace(commentText))
+            {
+                return "Comment text cannot be empty.";
+            }
+
+            if (commentText.Trim().Length > CommentMaxLength)
+            {
+                return $"Comment cannot exceed {CommentMaxLength} characters.";
+            }
+
+            return null;
+        }
+
+        // ============================================================
+        // POST api/Task/{taskId}/comments
+        // ============================================================
+        [HttpPost("{taskId:int}/comments")]
+        public async Task<IActionResult> AddTaskComment(
+            int taskId,
+            [FromBody] TaskCommentRequest? request,
+            CancellationToken cancellationToken)
+        {
+            try
+            {
+                var userId = GetCurrentUserId();
+
+                if (userId == null)
+                {
+                    return Unauthorized(new { success = false, message = "User is not authenticated." });
+                }
+
+                if (taskId <= 0)
+                {
+                    return BadRequest(new { success = false, message = "TaskId is required." });
+                }
+
+                var task = await _context.Tasks
+                    .AsNoTracking()
+                    .Where(t => t.Id == taskId)
+                    .Select(t => new { t.Id, t.Title, t.GroupId, t.CreatedBy })
+                    .FirstOrDefaultAsync(cancellationToken);
+
+                if (task == null)
+                {
+                    return NotFound(new { success = false, message = "Task not found." });
+                }
+
+                var canAccess = await CanAccessTaskCommentsAsync(
+                    task.GroupId, task.CreatedBy, userId.Value, cancellationToken);
+
+                if (!canAccess)
+                {
+                    return StatusCode(StatusCodes.Status403Forbidden, new
+                    {
+                        success = false,
+                        message = "You do not have permission to comment on this task."
+                    });
+                }
+
+                var validationError = ValidateCommentText(request?.CommentText);
+
+                if (validationError != null)
+                {
+                    return BadRequest(new { success = false, message = validationError });
+                }
+
+                var commentText = request!.CommentText!.Trim();
+                var now = DateTime.Now;
+
+                var authorName = await _context.Users
+                    .AsNoTracking()
+                    .Where(u => u.Id == userId.Value)
+                    .Select(u => ((u.FirstName ?? "") + " " + (u.LastName ?? "")).Trim())
+                    .FirstOrDefaultAsync(cancellationToken);
+
+                if (string.IsNullOrWhiteSpace(authorName))
+                {
+                    authorName = "A group member";
+                }
+
+                var comment = new TaskComment
+                {
+                    TaskId = task.Id,
+                    UserId = userId.Value,
+                    CommentText = commentText,
+                    CreatedAt = now,
+                    UpdatedAt = null
+                };
+
+                // The comment and (for group tasks) its notifications land
+                // in ONE transaction: if writing notifications fails, the
+                // comment is rolled back too, so a failed request can
+                // never leave orphan notifications behind.
+                await using var transaction =
+                    await _context.Database.BeginTransactionAsync(cancellationToken);
+
+                _context.TaskComments.Add(comment);
+
+                if (task.GroupId.HasValue)
+                {
+                    var utcNow = TemporaryMembers.NowUtc();
+
+                    var memberIds = await _context.GroupMembers
+                        .AsNoTracking()
+                        .Where(m => m.GroupId == task.GroupId.Value && m.UserId != null)
+                        .WhereLive(utcNow)
+                        .Select(m => m.UserId!.Value)
+                        .Distinct()
+                        .ToListAsync(cancellationToken);
+
+                    // Everyone who may take part in this discussion:
+                    // live members, the task's creator and the group's
+                    // creator — minus the author, minus deactivated
+                    // accounts. External temporary guests (UserId is
+                    // NULL) have no account to notify.
+                    var candidateIds = new HashSet<int>(memberIds)
+                    {
+                        task.CreatedBy
+                    };
+
+                    var groupCreatedBy = await _context.GroupsUsers
+                        .AsNoTracking()
+                        .Where(g => g.Id == task.GroupId.Value)
+                        .Select(g => g.CreatedBy)
+                        .FirstOrDefaultAsync(cancellationToken);
+
+                    if (groupCreatedBy > 0)
+                    {
+                        candidateIds.Add(groupCreatedBy);
+                    }
+
+                    candidateIds.Remove(userId.Value);
+
+                    var recipientIds = await _context.Users
+                        .AsNoTracking()
+                        .Where(u => candidateIds.Contains(u.Id) && u.IsActive == true)
+                        .Select(u => u.Id)
+                        .ToListAsync(cancellationToken);
+
+                    foreach (var recipientId in recipientIds)
+                    {
+                        _context.Notifications.Add(new Notification
+                        {
+                            TaskId = task.Id,
+                            UserId = recipientId,
+                            SenderId = userId.Value,
+                            Type = "TaskComment",
+                            Message = $"{authorName} commented on \"{task.Title}\".",
+                            IsRead = false,
+                            SentAt = now
+                        });
+                    }
+                }
+
+                await _context.SaveChangesAsync(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+
+                return StatusCode(StatusCodes.Status201Created, new
+                {
+                    success = true,
+                    message = "Comment added successfully.",
+                    data = new
+                    {
+                        id = comment.Id,
+                        taskId = comment.TaskId,
+                        userId = comment.UserId,
+                        authorName,
+                        commentText = comment.CommentText,
+                        createdAt = comment.CreatedAt,
+                        updatedAt = comment.UpdatedAt,
+                        isOwnComment = true
+                    }
+                });
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("AddTaskComment Error: " + ex.Message);
+
+                return StatusCode(500, new
+                {
+                    success = false,
+                    message = "Failed to add comment. Please try again."
+                });
+            }
+        }
+
+        // ============================================================
+        // GET api/Task/{taskId}/comments
+        // Oldest first. `isOwnComment` is computed per row for the
+        // CURRENT user so the app can show Edit/Delete only on their
+        // own comments; the API still enforces it on PUT/DELETE.
+        // ============================================================
+        [HttpGet("{taskId:int}/comments")]
+        public async Task<IActionResult> GetTaskComments(
+            int taskId,
+            CancellationToken cancellationToken)
+        {
+            try
+            {
+                var userId = GetCurrentUserId();
+
+                if (userId == null)
+                {
+                    return Unauthorized(new { success = false, message = "User is not authenticated." });
+                }
+
+                if (taskId <= 0)
+                {
+                    return BadRequest(new { success = false, message = "TaskId is required." });
+                }
+
+                var task = await _context.Tasks
+                    .AsNoTracking()
+                    .Where(t => t.Id == taskId)
+                    .Select(t => new { t.Id, t.GroupId, t.CreatedBy })
+                    .FirstOrDefaultAsync(cancellationToken);
+
+                if (task == null)
+                {
+                    return NotFound(new { success = false, message = "Task not found." });
+                }
+
+                var canAccess = await CanAccessTaskCommentsAsync(
+                    task.GroupId, task.CreatedBy, userId.Value, cancellationToken);
+
+                if (!canAccess)
+                {
+                    return StatusCode(StatusCodes.Status403Forbidden, new
+                    {
+                        success = false,
+                        message = "You do not have permission to view comments on this task."
+                    });
+                }
+
+                var comments = await _context.TaskComments
+                    .AsNoTracking()
+                    .Where(c => c.TaskId == task.Id)
+                    .OrderBy(c => c.CreatedAt)
+                    .ThenBy(c => c.Id)
+                    .Select(c => new
+                    {
+                        id = c.Id,
+                        taskId = c.TaskId,
+                        userId = c.UserId,
+                        authorName = ((c.User.FirstName ?? "") + " " + (c.User.LastName ?? "")).Trim(),
+                        commentText = c.CommentText,
+                        createdAt = c.CreatedAt,
+                        updatedAt = c.UpdatedAt,
+                        isOwnComment = c.UserId == userId.Value
+                    })
+                    .ToListAsync(cancellationToken);
+
+                return Ok(new
+                {
+                    success = true,
+                    message = "Task comments fetched successfully.",
+                    count = comments.Count,
+                    data = comments
+                });
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("GetTaskComments Error: " + ex.Message);
+
+                return StatusCode(500, new
+                {
+                    success = false,
+                    message = "Failed to fetch task comments. Please try again."
+                });
+            }
+        }
+
+        // ============================================================
+        // PUT api/Task/comments/{commentId}
+        // Author only, and only while they still have access to the
+        // task. Updates text + UpdatedAt; CreatedAt is untouched and
+        // nobody is notified about an edit.
+        // ============================================================
+        [HttpPut("comments/{commentId:int}")]
+        public async Task<IActionResult> EditTaskComment(
+            int commentId,
+            [FromBody] TaskCommentRequest? request,
+            CancellationToken cancellationToken)
+        {
+            try
+            {
+                var userId = GetCurrentUserId();
+
+                if (userId == null)
+                {
+                    return Unauthorized(new { success = false, message = "User is not authenticated." });
+                }
+
+                if (commentId <= 0)
+                {
+                    return BadRequest(new { success = false, message = "CommentId is required." });
+                }
+
+                var comment = await _context.TaskComments
+                    .Include(c => c.User)
+                    .FirstOrDefaultAsync(c => c.Id == commentId, cancellationToken);
+
+                if (comment == null)
+                {
+                    return NotFound(new { success = false, message = "Comment not found." });
+                }
+
+                var task = await _context.Tasks
+                    .AsNoTracking()
+                    .Where(t => t.Id == comment.TaskId)
+                    .Select(t => new { t.Id, t.GroupId, t.CreatedBy })
+                    .FirstOrDefaultAsync(cancellationToken);
+
+                if (task == null)
+                {
+                    return NotFound(new { success = false, message = "Task not found." });
+                }
+
+                var canAccess = await CanAccessTaskCommentsAsync(
+                    task.GroupId, task.CreatedBy, userId.Value, cancellationToken);
+
+                if (!canAccess)
+                {
+                    return StatusCode(StatusCodes.Status403Forbidden, new
+                    {
+                        success = false,
+                        message = "You do not have permission to edit comments on this task."
+                    });
+                }
+
+                if (comment.UserId != userId.Value)
+                {
+                    return StatusCode(StatusCodes.Status403Forbidden, new
+                    {
+                        success = false,
+                        message = "You can only edit your own comments."
+                    });
+                }
+
+                var validationError = ValidateCommentText(request?.CommentText);
+
+                if (validationError != null)
+                {
+                    return BadRequest(new { success = false, message = validationError });
+                }
+
+                comment.CommentText = request!.CommentText!.Trim();
+                comment.UpdatedAt = DateTime.Now;
+
+                await _context.SaveChangesAsync(cancellationToken);
+
+                var authorName = comment.User == null
+                    ? ""
+                    : ((comment.User.FirstName ?? "") + " " + (comment.User.LastName ?? "")).Trim();
+
+                return Ok(new
+                {
+                    success = true,
+                    message = "Comment updated successfully.",
+                    data = new
+                    {
+                        id = comment.Id,
+                        taskId = comment.TaskId,
+                        userId = comment.UserId,
+                        authorName,
+                        commentText = comment.CommentText,
+                        createdAt = comment.CreatedAt,
+                        updatedAt = comment.UpdatedAt,
+                        isOwnComment = true
+                    }
+                });
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("EditTaskComment Error: " + ex.Message);
+
+                return StatusCode(500, new
+                {
+                    success = false,
+                    message = "Failed to update comment. Please try again."
+                });
+            }
+        }
+
+        // ============================================================
+        // DELETE api/Task/comments/{commentId}
+        // Author only, and only while they still have access to the
+        // task. Hard delete; nobody is notified about a delete.
+        // ============================================================
+        [HttpDelete("comments/{commentId:int}")]
+        public async Task<IActionResult> DeleteTaskComment(
+            int commentId,
+            CancellationToken cancellationToken)
+        {
+            try
+            {
+                var userId = GetCurrentUserId();
+
+                if (userId == null)
+                {
+                    return Unauthorized(new { success = false, message = "User is not authenticated." });
+                }
+
+                if (commentId <= 0)
+                {
+                    return BadRequest(new { success = false, message = "CommentId is required." });
+                }
+
+                var comment = await _context.TaskComments
+                    .FirstOrDefaultAsync(c => c.Id == commentId, cancellationToken);
+
+                if (comment == null)
+                {
+                    return NotFound(new { success = false, message = "Comment not found." });
+                }
+
+                var task = await _context.Tasks
+                    .AsNoTracking()
+                    .Where(t => t.Id == comment.TaskId)
+                    .Select(t => new { t.Id, t.GroupId, t.CreatedBy })
+                    .FirstOrDefaultAsync(cancellationToken);
+
+                if (task == null)
+                {
+                    return NotFound(new { success = false, message = "Task not found." });
+                }
+
+                var canAccess = await CanAccessTaskCommentsAsync(
+                    task.GroupId, task.CreatedBy, userId.Value, cancellationToken);
+
+                if (!canAccess)
+                {
+                    return StatusCode(StatusCodes.Status403Forbidden, new
+                    {
+                        success = false,
+                        message = "You do not have permission to delete comments on this task."
+                    });
+                }
+
+                if (comment.UserId != userId.Value)
+                {
+                    return StatusCode(StatusCodes.Status403Forbidden, new
+                    {
+                        success = false,
+                        message = "You can only delete your own comments."
+                    });
+                }
+
+                _context.TaskComments.Remove(comment);
+                await _context.SaveChangesAsync(cancellationToken);
+
+                return Ok(new
+                {
+                    success = true,
+                    message = "Comment deleted successfully."
+                });
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("DeleteTaskComment Error: " + ex.Message);
+
+                return StatusCode(500, new
+                {
+                    success = false,
+                    message = "Failed to delete comment. Please try again."
+                });
+            }
+        }
+
     }
 
     // ============================================================
@@ -3029,6 +3583,20 @@ namespace TODOLISTAPI.Controllers
     public class MentionUserRequest
     {
         public List<int> MentionedUserIds { get; set; } = new List<int>();
+    }
+
+    // ============================================================
+    // Body of POST api/Task/{taskId}/comments and
+    // PUT api/Task/comments/{commentId}
+    //
+    // Deliberately attribute-free: the actions trim and validate
+    // the text themselves so an empty/oversized comment returns
+    // this API's usual { success, message } shape instead of the
+    // framework's automatic validation problem.
+    // ============================================================
+    public class TaskCommentRequest
+    {
+        public string? CommentText { get; set; }
     }
 }
 

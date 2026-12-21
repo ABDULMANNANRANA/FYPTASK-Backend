@@ -63,6 +63,19 @@ namespace TODOLISTAPI.Controllers
 
                         taskTitle = n.Task != null
                             ? n.Task.Title
+                            : null,
+
+                        // Additive: lets the app open the GROUP overview
+                        // for group-task notifications (TaskComment,
+                        // TaskCreated, Mention, ...) instead of always
+                        // opening the personal overview. The frontend
+                        // already reads groupId/groupName when present.
+                        groupId = n.Task != null
+                            ? n.Task.GroupId
+                            : null,
+
+                        groupName = n.Task != null && n.Task.Group != null
+                            ? n.Task.Group.Name
                             : null
                     })
                     .ToListAsync();
