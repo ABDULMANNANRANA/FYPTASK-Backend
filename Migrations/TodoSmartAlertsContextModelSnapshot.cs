@@ -459,6 +459,72 @@ namespace TODOLISTAPI.Migrations
                 b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
             });
 
+            modelBuilder.Entity("TODOLISTAPI.Models.TaskAttachment", b =>
+            {
+                b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                b.Property<string>("ContentType")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .IsUnicode(false)
+                    .HasColumnType("varchar(100)");
+
+                b.Property<string>("FileExtension")
+                    .IsRequired()
+                    .HasMaxLength(20)
+                    .IsUnicode(false)
+                    .HasColumnType("varchar(20)");
+
+                b.Property<string>("FilePath")
+                    .IsRequired()
+                    .HasMaxLength(500)
+                    .HasColumnType("nvarchar(500)");
+
+                b.Property<long>("FileSize")
+                    .HasColumnType("bigint");
+
+                b.Property<string>("OriginalFileName")
+                    .IsRequired()
+                    .HasMaxLength(255)
+                    .HasColumnType("nvarchar(255)");
+
+                b.Property<string>("StoredFileName")
+                    .IsRequired()
+                    .HasMaxLength(255)
+                    .IsUnicode(false)
+                    .HasColumnType("varchar(255)");
+
+                b.Property<int>("TaskId")
+                    .HasColumnType("int");
+
+                b.Property<DateTime>("UploadedAt")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("datetime")
+                    .HasDefaultValueSql("(getdate())");
+
+                b.Property<int>("UploadedBy")
+                    .HasColumnType("int");
+
+                b.HasKey("Id")
+                    .HasName("PK_TaskAttachments");
+
+                b.HasIndex("StoredFileName")
+                    .IsUnique()
+                    .HasDatabaseName("UX_TaskAttachments_StoredFileName");
+
+                b.HasIndex("UploadedBy")
+                    .HasDatabaseName("IX_TaskAttachments_UploadedBy");
+
+                b.HasIndex("TaskId", "UploadedAt")
+                    .HasDatabaseName("IX_TaskAttachments_Task_UploadedAt");
+
+                b.ToTable("TaskAttachments", (string)null);
+            });
+
             modelBuilder.Entity("TODOLISTAPI.Models.TaskDemoTrip", b =>
             {
                 b.Property<int>("TaskId")
@@ -1086,6 +1152,27 @@ namespace TODOLISTAPI.Migrations
                 b.Navigation("RecurrenceSeries");
             });
 
+            modelBuilder.Entity("TODOLISTAPI.Models.TaskAttachment", b =>
+            {
+                b.HasOne("TODOLISTAPI.Models.Task", "Task")
+                    .WithMany("Attachments")
+                    .HasForeignKey("TaskId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired()
+                    .HasConstraintName("FK_TaskAttachments_Task");
+
+                b.HasOne("TODOLISTAPI.Models.User", "UploadedByNavigation")
+                    .WithMany("TaskAttachments")
+                    .HasForeignKey("UploadedBy")
+                    .OnDelete(DeleteBehavior.NoAction)
+                    .IsRequired()
+                    .HasConstraintName("FK_TaskAttachments_UploadedBy");
+
+                b.Navigation("Task");
+
+                b.Navigation("UploadedByNavigation");
+            });
+
             modelBuilder.Entity("TODOLISTAPI.Models.TaskDemoTrip", b =>
             {
                 b.HasOne("TODOLISTAPI.Models.Task", "Task")
@@ -1240,6 +1327,8 @@ namespace TODOLISTAPI.Migrations
 
             modelBuilder.Entity("TODOLISTAPI.Models.Task", b =>
             {
+                b.Navigation("Attachments");
+
                 b.Navigation("ForwardedTasks");
 
                 b.Navigation("Notifications");
@@ -1282,6 +1371,8 @@ namespace TODOLISTAPI.Migrations
                 b.Navigation("SnoozeLogs");
 
                 b.Navigation("TaskAssignedToNavigations");
+
+                b.Navigation("TaskAttachments");
 
                 b.Navigation("TaskCreatedByNavigations");
 

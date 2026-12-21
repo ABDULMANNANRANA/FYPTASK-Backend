@@ -21,10 +21,6 @@ public partial class User
 
     public bool? IsActive { get; set; }
 
-    // These two columns are decimal in SQL Server, so the CLR type must be
-    // decimal as well. Mapping them as double made EF read the column with
-    // GetDouble() and throw InvalidCastException (Decimal -> Double) as soon as
-    // any user had a non-null last known location.
     public decimal? LastLatitude { get; set; }
 
     public decimal? LastLongitude { get; set; }
@@ -50,6 +46,9 @@ public partial class User
     public virtual ICollection<Task> TaskAssignedToNavigations { get; set; } = new List<Task>();
 
     public virtual ICollection<Task> TaskCreatedByNavigations { get; set; } = new List<Task>();
+
+    // Attachments this user uploaded (see Models/TaskAttachment.cs).
+    public virtual ICollection<TaskAttachment> TaskAttachments { get; set; } = new List<TaskAttachment>();
 
     public virtual ICollection<TaskMention> TaskMentionMentionedByNavigations { get; set; } = new List<TaskMention>();
 

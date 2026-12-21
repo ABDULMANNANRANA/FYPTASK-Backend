@@ -20,10 +20,20 @@ namespace TODOLISTAPI.Controllers
         // Recurring-task engine (Services/TaskRecurrenceService.cs).
         private readonly TaskRecurrenceService _recurrence;
 
-        public TaskController(TodoSmartAlertsContext context, TaskRecurrenceService recurrence)
+        // Attachment files on disk (Services/TaskAttachmentStorage.cs).
+        // Only used when a task is DELETED: the database rows are removed
+        // by the TaskAttachments -> Tasks cascade, but the physical files
+        // have to be deleted here or they would be orphaned.
+        private readonly TaskAttachmentStorage _attachmentStorage;
+
+        public TaskController(
+            TodoSmartAlertsContext context,
+            TaskRecurrenceService recurrence,
+            TaskAttachmentStorage attachmentStorage)
         {
             _context = context;
             _recurrence = recurrence;
+            _attachmentStorage = attachmentStorage;
         }
 
         private int? GetCurrentUserId()
@@ -1062,9 +1072,22 @@ namespace TODOLISTAPI.Controllers
                     });
                 }
 
+                // Attachment rows are removed by the TaskAttachments -> Tasks
+                // foreign key cascade. Collect the files BEFORE the delete so
+                // they can be removed from disk afterwards.
+                var attachmentPaths = await _context.TaskAttachments
+                    .Where(a => a.TaskId == task.Id)
+                    .Select(a => a.FilePath)
+                    .ToListAsync();
+
                 _context.Tasks.Remove(task);
 
                 await _context.SaveChangesAsync();
+
+                foreach (var path in attachmentPaths)
+                {
+                    _attachmentStorage.Delete(path);
+                }
 
                 return Ok(new
                 {
@@ -1110,8 +1133,22 @@ namespace TODOLISTAPI.Controllers
                     return Forbid();
                 }
 
+                // Attachment files belonging to the group's tasks. Collected
+                // BEFORE the delete: the rows are removed by the
+                // TaskAttachments -> Tasks foreign key cascade, the files on
+                // disk have to be removed explicitly afterwards. The whole
+                // delete stays one SaveChanges, exactly as before.
+                var attachmentPaths = new List<string>();
+
                 if (group.Tasks != null && group.Tasks.Any())
                 {
+                    var groupTaskIds = group.Tasks.Select(t => t.Id).ToList();
+
+                    attachmentPaths = await _context.TaskAttachments
+                        .Where(a => groupTaskIds.Contains(a.TaskId))
+                        .Select(a => a.FilePath)
+                        .ToListAsync();
+
                     _context.Tasks.RemoveRange(group.Tasks);
                 }
 
@@ -1122,6 +1159,11 @@ namespace TODOLISTAPI.Controllers
 
                 _context.GroupsUsers.Remove(group);
                 await _context.SaveChangesAsync();
+
+                foreach (var path in attachmentPaths)
+                {
+                    _attachmentStorage.Delete(path);
+                }
 
                 return Ok(new { success = true, message = "Group deleted successfully.", groupId = id });
             }

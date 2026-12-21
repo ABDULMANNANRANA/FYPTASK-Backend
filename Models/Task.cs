@@ -37,24 +37,6 @@ public partial class Task
 
     public bool GeofenceEnabled { get; set; }
 
-    // ============================================================
-    // GROUP ARRIVAL  (location-based group tasks that alert the
-    // creator once every required member has physically arrived)
-    //
-    // Used by Controllers/GroupArrivalController.cs and
-    // Services/GroupArrivalService.cs. Every column is nullable or
-    // defaulted, so ordinary tasks are completely unaffected.
-    //
-    // GroupArrivalStatus is a string (not an enum) because it stores
-    // the constants in Services/GroupArrival.cs:
-    //   WaitingForMembers / AllArrived / Cancelled
-    // NULL is treated as "Waiting" everywhere.
-    //
-    // ArrivalNotified / ArrivalNotifiedAt are the anti-double-alert
-    // guard: the service flips ArrivalNotified with a conditional
-    // UPDATE, so exactly one member's request can send the final
-    // notification. ArrivalNotifiedAt is always UTC.
-    // ============================================================
     public bool IsGroupArrival { get; set; }
 
     public string? GroupArrivalStatus { get; set; }
@@ -67,29 +49,16 @@ public partial class Task
 
     public DateTime? ArrivalNotifiedAt { get; set; }
 
-    // ============================================================
-    // RECURRING TASKS
-    //
-    // Both columns are NULL for every task that does not repeat, so the
-    // whole existing schema and every existing query behave exactly as
-    // before. A generated occurrence is an ordinary Tasks row that simply
-    // also carries:
-    //
-    //   RecurrenceSeriesId -> the rule it came from (Models/TaskRecurrence)
-    //   OccurrenceDate     -> the calendar date this occurrence represents
-    //                         (DueDate can be edited by the user, this one
-    //                         is the schedule's own identity for the row and
-    //                         backs the unique index that makes duplicate
-    //                         generation impossible)
-    //
-    // Generation itself lives in Services/TaskRecurrenceService.cs and is
-    // called from POST api/Task/{id}/done.
-    // ============================================================
     public int? RecurrenceSeriesId { get; set; }
 
     public DateOnly? OccurrenceDate { get; set; }
 
     public virtual TaskRecurrence? RecurrenceSeries { get; set; }
+
+    // Images and PDFs attached to this task (personal or group — the
+    // task's GroupId decides which). One shared table, see
+    // Models/TaskAttachment.cs.
+    public virtual ICollection<TaskAttachment> Attachments { get; set; } = new List<TaskAttachment>();
 
     public virtual User? AssignedToNavigation { get; set; }
 
@@ -101,10 +70,6 @@ public partial class Task
 
     public virtual ICollection<Notification> Notifications { get; set; } = new List<Notification>();
 
-    // One row per member who must physically arrive before the creator
-    // is alerted. Scaffolded config points here when it calls
-    // WithMany(p => p.RequiredMembers) in TodoSmartAlertsContext —
-    // without this collection the DbContext will not compile.
     public virtual ICollection<TaskRequiredMember> RequiredMembers { get; set; } = new List<TaskRequiredMember>();
 
     public virtual ICollection<SnoozeLog> SnoozeLogs { get; set; } = new List<SnoozeLog>();

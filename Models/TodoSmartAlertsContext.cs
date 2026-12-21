@@ -31,6 +31,9 @@ public partial class TodoSmartAlertsContext : DbContext
 
     public virtual DbSet<Task> Tasks { get; set; }
 
+    // Task Attachments (images / PDFs on personal and group tasks).
+    public virtual DbSet<TaskAttachment> TaskAttachments { get; set; }
+
     public virtual DbSet<TaskMention> TaskMentions { get; set; }
 
     public virtual DbSet<TaskRecurrence> TaskRecurrences { get; set; }
@@ -595,6 +598,76 @@ public partial class TodoSmartAlertsContext : DbContext
         });
 
 
+
+        // ============================================================
+        // TASK ATTACHMENTS
+        // ============================================================
+        // One table for both personal and group tasks; the task's
+        // GroupId decides which, so nothing about the task is copied.
+        //
+        //   TaskId     -> Tasks  : CASCADE (a deleted task's rows go
+        //               with it; TaskController.DeleteTask removes
+        //               the physical files before the row delete)
+        //   UploadedBy -> Users  : NO ACTION (users are deactivated,
+        //               not deleted, in this schema; NO ACTION also
+        //               avoids multiple cascade paths in SQL Server)
+        //
+        // The indexes match the two real query shapes: "all
+        // attachments of one task" and "everything uploaded by
+        // one user".
+        // ============================================================
+        modelBuilder.Entity<TaskAttachment>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("PK_TaskAttachments");
+
+            entity.ToTable("TaskAttachments");
+
+            entity.Property(e => e.OriginalFileName)
+                .HasMaxLength(255)
+                .IsUnicode(true);
+
+            entity.Property(e => e.StoredFileName)
+                .HasMaxLength(255)
+                .IsUnicode(false);
+
+            entity.Property(e => e.FileExtension)
+                .HasMaxLength(20)
+                .IsUnicode(false);
+
+            entity.Property(e => e.ContentType)
+                .HasMaxLength(100)
+                .IsUnicode(false);
+
+            entity.Property(e => e.FilePath)
+                .HasMaxLength(500)
+                .IsUnicode(true);
+
+            entity.Property(e => e.UploadedAt)
+                .HasColumnType("datetime")
+                .HasDefaultValueSql("(getdate())");
+
+            entity.HasIndex(e => new { e.TaskId, e.UploadedAt })
+                .HasDatabaseName("IX_TaskAttachments_Task_UploadedAt");
+
+            entity.HasIndex(e => e.UploadedBy)
+                .HasDatabaseName("IX_TaskAttachments_UploadedBy");
+
+            entity.HasIndex(e => e.StoredFileName)
+                .IsUnique()
+                .HasDatabaseName("UX_TaskAttachments_StoredFileName");
+
+            entity.HasOne(d => d.Task)
+                .WithMany(p => p.Attachments)
+                .HasForeignKey(d => d.TaskId)
+                .OnDelete(DeleteBehavior.Cascade)
+                .HasConstraintName("FK_TaskAttachments_Task");
+
+            entity.HasOne(d => d.UploadedByNavigation)
+                .WithMany(p => p.TaskAttachments)
+                .HasForeignKey(d => d.UploadedBy)
+                .OnDelete(DeleteBehavior.NoAction)
+                .HasConstraintName("FK_TaskAttachments_UploadedBy");
+        });
 
         OnModelCreatingPartial(modelBuilder);
     }

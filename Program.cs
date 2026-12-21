@@ -29,6 +29,11 @@ builder.Services.AddControllers();
 builder.Services.AddScoped<GroupArrivalService>();
 builder.Services.AddScoped<TaskRecurrenceService>();
 
+// Task Attachments: file storage (validation + disk) and the single
+// place that decides who may upload / view / download / delete.
+builder.Services.AddScoped<TaskAttachmentStorage>();
+builder.Services.AddScoped<TaskAttachmentAccess>();
+
 // =====================================================
 
 // BACKGROUND SERVICES
