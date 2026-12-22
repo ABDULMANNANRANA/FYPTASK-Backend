@@ -60,16 +60,13 @@ public partial class Task
     // Models/TaskAttachment.cs.
     public virtual ICollection<TaskAttachment> Attachments { get; set; } = new List<TaskAttachment>();
 
-    // Comments / discussion on this task (personal: owner only;
-    // group: live members only — decided per request, see TaskController).
-    public virtual ICollection<TaskComment> Comments { get; set; } = new List<TaskComment>();
-
     public virtual User? AssignedToNavigation { get; set; }
 
     public virtual User CreatedByNavigation { get; set; } = null!;
 
-    public virtual ICollection<ForwardedTask> ForwardedTasks { get; set; } = new List<ForwardedTask>();
 
+    public virtual ICollection<ForwardedTask> ForwardedTasks { get; set; } = new List<ForwardedTask>();
+    public virtual ICollection<TaskComment> Comments { get; set; } = new List<TaskComment>();
     public virtual GroupsUser? Group { get; set; }
 
     public virtual ICollection<Notification> Notifications { get; set; } = new List<Notification>();
@@ -81,4 +78,11 @@ public partial class Task
     public virtual ICollection<TaskMention> TaskMentions { get; set; } = new List<TaskMention>();
 
     public virtual ICollection<TaskResponse> TaskResponses { get; set; } = new List<TaskResponse>();
+
+    // Task 4: prerequisite edges where THIS task is the dependent
+    // (the waiting task). The reverse edges (tasks waiting for
+    // this one) are reached through TaskDependencies.DependsOnTaskId.
+    // "Blocked" is never stored on the task — it is calculated
+    // from these rows by TaskDependencyService.
+    public virtual ICollection<TaskDependency> Dependencies { get; set; } = new List<TaskDependency>();
 }

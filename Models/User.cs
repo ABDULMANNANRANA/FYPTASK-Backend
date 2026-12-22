@@ -59,6 +59,7 @@ public partial class User
 
     public virtual ICollection<TaskResponse> TaskResponses { get; set; } = new List<TaskResponse>();
 
+
     public virtual UserLocation? UserLocation { get; set; }
 
     public virtual UserSetting? UserSetting { get; set; }

@@ -49,6 +49,10 @@ public partial class TodoSmartAlertsContext : DbContext
 
     public virtual DbSet<TaskResponse> TaskResponses { get; set; }
 
+    // Task Dependencies (Task 4) — one common table for personal
+    // and group task prerequisites. See Models/TaskDependency.cs.
+    public virtual DbSet<TaskDependency> TaskDependencies { get; set; }
+
     public virtual DbSet<User> Users { get; set; }
 
     public virtual DbSet<UserLocation> UserLocations { get; set; }
@@ -723,6 +727,45 @@ public partial class TodoSmartAlertsContext : DbContext
                 .HasForeignKey(d => d.UserId)
                 .OnDelete(DeleteBehavior.NoAction)
                 .HasConstraintName("FK_TaskComments_User");
+        });
+
+        // TASK DEPENDENCIES (Task 4): one table for personal and group prerequisites.
+        modelBuilder.Entity<TaskDependency>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("PK_TaskDependencies");
+
+            entity.ToTable("TaskDependencies", t =>
+                t.HasCheckConstraint("CK_TaskDependencies_NotSelf", "[TaskId] <> [DependsOnTaskId]"));
+
+            entity.Property(e => e.CreatedAt).HasColumnType("datetime2");
+
+            entity.HasIndex(e => new { e.TaskId, e.DependsOnTaskId })
+                .IsUnique()
+                .HasDatabaseName("UX_TaskDependencies_Task_DependsOn");
+
+            entity.HasIndex(e => e.DependsOnTaskId)
+                .HasDatabaseName("IX_TaskDependencies_DependsOnTaskId");
+
+            entity.HasIndex(e => e.CreatedBy)
+                .HasDatabaseName("IX_TaskDependencies_CreatedBy");
+
+            entity.HasOne(d => d.Task)
+                .WithMany(p => p.Dependencies)
+                .HasForeignKey(d => d.TaskId)
+                .OnDelete(DeleteBehavior.Cascade)
+                .HasConstraintName("FK_TaskDependencies_Task");
+
+            entity.HasOne(d => d.PrerequisiteTask)
+                .WithMany()
+                .HasForeignKey(d => d.DependsOnTaskId)
+                .OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("FK_TaskDependencies_PrerequisiteTask");
+
+            entity.HasOne(d => d.CreatedByNavigation)
+                .WithMany()
+                .HasForeignKey(d => d.CreatedBy)
+                .OnDelete(DeleteBehavior.NoAction)
+                .HasConstraintName("FK_TaskDependencies_CreatedBy");
         });
 
         OnModelCreatingPartial(modelBuilder);

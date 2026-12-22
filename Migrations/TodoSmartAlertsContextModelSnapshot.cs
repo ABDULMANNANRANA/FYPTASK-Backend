@@ -23,1431 +23,1506 @@ namespace TODOLISTAPI.Migrations
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
 
             modelBuilder.Entity("TODOLISTAPI.Models.ContactRequest", b =>
-            {
-                b.Property<int>("Id")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("int");
-
-                SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
-
-                b.Property<DateTime>("CreatedAt")
-                    .HasColumnType("datetime2");
-
-                b.Property<int>("LowerUserId")
-                    .HasColumnType("int");
-
-                b.Property<int>("RecipientUserId")
-                    .HasColumnType("int");
-
-                b.Property<string>("SenderAlias")
-                    .HasMaxLength(150)
-                    .HasColumnType("nvarchar(150)");
-
-                b.Property<int>("SenderUserId")
-                    .HasColumnType("int");
-
-                b.Property<string>("Status")
-                    .IsRequired()
-                    .HasMaxLength(16)
-                    .HasColumnType("nvarchar(16)");
-
-                b.Property<DateTime>("UpdatedAt")
-                    .HasColumnType("datetime2");
-
-                b.Property<int>("UpperUserId")
-                    .HasColumnType("int");
-
-                b.Property<Guid>("Version")
-                    .IsConcurrencyToken()
-                    .HasColumnType("uniqueidentifier");
-
-                b.HasKey("Id");
-
-                b.HasIndex("UpperUserId");
-
-                b.HasIndex("LowerUserId", "UpperUserId")
-                    .IsUnique();
-
-                b.HasIndex("RecipientUserId", "Status");
-
-                b.HasIndex("SenderUserId", "Status");
-
-                b.ToTable("ContactRequests", null, t =>
                 {
-                    t.HasCheckConstraint("CK_ContactRequests_Pair", "[LowerUserId] < [UpperUserId] AND (([SenderUserId] = [LowerUserId] AND [RecipientUserId] = [UpperUserId]) OR ([SenderUserId] = [UpperUserId] AND [RecipientUserId] = [LowerUserId]))");
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
 
-                    t.HasCheckConstraint("CK_ContactRequests_Status", "[Status] IN ('Pending','Accepted','Rejected','Cancelled','Removed')");
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("LowerUserId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("RecipientUserId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("SenderAlias")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<int>("SenderUserId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("UpperUserId")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UpperUserId");
+
+                    b.HasIndex("LowerUserId", "UpperUserId")
+                        .IsUnique();
+
+                    b.HasIndex("RecipientUserId", "Status");
+
+                    b.HasIndex("SenderUserId", "Status");
+
+                    b.ToTable("ContactRequests", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_ContactRequests_Pair", "[LowerUserId] < [UpperUserId] AND (([SenderUserId] = [LowerUserId] AND [RecipientUserId] = [UpperUserId]) OR ([SenderUserId] = [UpperUserId] AND [RecipientUserId] = [LowerUserId]))");
+
+                            t.HasCheckConstraint("CK_ContactRequests_Status", "[Status] IN ('Pending','Accepted','Rejected','Cancelled','Removed')");
+                        });
                 });
-            });
 
             modelBuilder.Entity("TODOLISTAPI.Models.ForwardedTask", b =>
-            {
-                b.Property<int>("Id")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("int");
-
-                SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
-
-                b.Property<DateTime>("ForwardedAt")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("datetime")
-                    .HasDefaultValueSql("(getdate())");
-
-                b.Property<int>("ForwardedBy")
-                    .HasColumnType("int");
-
-                b.Property<int>("ForwardedTo")
-                    .HasColumnType("int");
-
-                b.Property<int>("OriginalTaskId")
-                    .HasColumnType("int");
-
-                b.HasKey("Id")
-                    .HasName("PK__Forwarde__3214EC075A61EDB1");
-
-                b.HasIndex("ForwardedBy");
-
-                b.HasIndex("ForwardedTo");
-
-                b.HasIndex("OriginalTaskId");
-
-                b.ToTable("ForwardedTasks");
-            });
-
-            modelBuilder.Entity("TODOLISTAPI.Models.GroupMember", b =>
-            {
-                b.Property<int>("Id")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("int");
-
-                SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
-
-                b.Property<DateTime>("AddedAt")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("datetime")
-                    .HasDefaultValueSql("(getdate())");
-
-                b.Property<int?>("AddedBy")
-                    .HasColumnType("int");
-
-                b.Property<DateTime?>("ExpiresAtUtc")
-                    .HasColumnType("datetime");
-
-                b.Property<int>("GroupId")
-                    .HasColumnType("int");
-
-                b.Property<bool>("IsTemporary")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("bit")
-                    .HasDefaultValue(false);
-
-                b.Property<string>("Name")
-                    .HasMaxLength(150)
-                    .IsUnicode(false)
-                    .HasColumnType("varchar(150)");
-
-                b.Property<string>("Phone")
-                    .HasMaxLength(20)
-                    .IsUnicode(false)
-                    .HasColumnType("varchar(20)");
-
-                b.Property<string>("Role")
-                    .IsRequired()
-                    .ValueGeneratedOnAdd()
-                    .HasMaxLength(10)
-                    .IsUnicode(false)
-                    .HasColumnType("varchar(10)")
-                    .HasDefaultValue("Member");
-
-                b.Property<int?>("UserId")
-                    .HasColumnType("int");
-
-                b.HasKey("Id")
-                    .HasName("PK__GroupMem__3214EC0784E9E556");
-
-                b.HasIndex("ExpiresAtUtc")
-                    .HasDatabaseName("IX_GroupMembers_ExpiresAtUtc")
-                    .HasFilter("[ExpiresAtUtc] IS NOT NULL");
-
-                b.HasIndex("GroupId");
-
-                b.HasIndex("UserId");
-
-                b.ToTable("GroupMembers");
-            });
-
-            modelBuilder.Entity("TODOLISTAPI.Models.GroupsUser", b =>
-            {
-                b.Property<int>("Id")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("int");
-
-                SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
-
-                b.Property<DateTime>("CreatedAt")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("datetime")
-                    .HasDefaultValueSql("(getdate())");
-
-                b.Property<int>("CreatedBy")
-                    .HasColumnType("int");
-
-                b.Property<string>("Name")
-                    .IsRequired()
-                    .HasMaxLength(150)
-                    .IsUnicode(false)
-                    .HasColumnType("varchar(150)");
-
-                b.HasKey("Id")
-                    .HasName("PK__GroupsUs__3214EC0767F16719");
-
-                b.HasIndex("CreatedBy");
-
-                b.ToTable("GroupsUser", (string)null);
-            });
-
-            modelBuilder.Entity("TODOLISTAPI.Models.Notification", b =>
-            {
-                b.Property<int>("Id")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("int");
-
-                SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
-
-                b.Property<bool>("IsRead")
-                    .HasColumnType("bit");
-
-                b.Property<string>("Message")
-                    .IsUnicode(false)
-                    .HasColumnType("varchar(max)");
-
-                b.Property<int?>("SenderId")
-                    .HasColumnType("int");
-
-                b.Property<DateTime>("SentAt")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("datetime")
-                    .HasDefaultValueSql("(getdate())");
-
-                b.Property<int>("TaskId")
-                    .HasColumnType("int");
-
-                b.Property<string>("Type")
-                    .HasMaxLength(30)
-                    .IsUnicode(false)
-                    .HasColumnType("varchar(30)");
-
-                b.Property<int>("UserId")
-                    .HasColumnType("int");
-
-                b.HasKey("Id")
-                    .HasName("PK__Notifica__3214EC07EB8250D3");
-
-                b.HasIndex("SenderId");
-
-                b.HasIndex("TaskId");
-
-                b.HasIndex("UserId");
-
-                b.ToTable("Notifications");
-            });
-
-            modelBuilder.Entity("TODOLISTAPI.Models.PersonalContact", b =>
-            {
-                b.Property<int>("Id")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("int");
-
-                SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
-
-                b.Property<DateTime>("AddedAt")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("datetime")
-                    .HasDefaultValueSql("(getdate())");
-
-                b.Property<int?>("ContactUserId")
-                    .HasColumnType("int");
-
-                b.Property<string>("Name")
-                    .IsRequired()
-                    .HasMaxLength(150)
-                    .IsUnicode(false)
-                    .HasColumnType("varchar(150)");
-
-                b.Property<string>("Phone")
-                    .IsRequired()
-                    .HasMaxLength(20)
-                    .IsUnicode(false)
-                    .HasColumnType("varchar(20)");
-
-                b.Property<int>("UserId")
-                    .HasColumnType("int");
-
-                b.HasKey("Id")
-                    .HasName("PK_PersonalContacts");
-
-                b.HasIndex("ContactUserId");
-
-                b.HasIndex("UserId", "ContactUserId")
-                    .IsUnique()
-                    .HasFilter("[ContactUserId] IS NOT NULL");
-
-                b.HasIndex("UserId", "Phone")
-                    .IsUnique()
-                    .HasDatabaseName("UX_PersonalContacts_UserId_Phone");
-
-                b.ToTable("PersonalContacts", (string)null);
-            });
-
-            modelBuilder.Entity("TODOLISTAPI.Models.SnoozeLog", b =>
-            {
-                b.Property<int>("Id")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("int");
-
-                SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
-
-                b.Property<DateTime>("SnoozedAt")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("datetime")
-                    .HasDefaultValueSql("(getdate())");
-
-                b.Property<int>("TaskId")
-                    .HasColumnType("int");
-
-                b.Property<int>("UserId")
-                    .HasColumnType("int");
-
-                b.Property<DateTime>("WakeAt")
-                    .HasColumnType("datetime");
-
-                b.HasKey("Id")
-                    .HasName("PK__SnoozeLo__3214EC07D8C584B4");
-
-                b.HasIndex("TaskId");
-
-                b.HasIndex("UserId");
-
-                b.ToTable("SnoozeLogs");
-            });
-
-            modelBuilder.Entity("TODOLISTAPI.Models.Task", b =>
-            {
-                b.Property<int>("Id")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("int");
-
-                SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
-
-                b.Property<bool>("ArrivalNotified")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("bit")
-                    .HasDefaultValue(false);
-
-                b.Property<DateTime?>("ArrivalNotifiedAt")
-                    .HasColumnType("datetime2");
-
-                b.Property<int?>("AssignedTo")
-                    .HasColumnType("int");
-
-                b.Property<DateTime>("CreatedAt")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("datetime")
-                    .HasDefaultValueSql("(getdate())");
-
-                b.Property<int>("CreatedBy")
-                    .HasColumnType("int");
-
-                b.Property<string>("Description")
-                    .IsUnicode(false)
-                    .HasColumnType("varchar(max)");
-
-                b.Property<string>("DestinationAddress")
-                    .HasMaxLength(500)
-                    .HasColumnType("nvarchar(500)");
-
-                b.Property<string>("DestinationName")
-                    .HasMaxLength(300)
-                    .HasColumnType("nvarchar(300)");
-
-                b.Property<DateOnly?>("DueDate")
-                    .HasColumnType("date");
-
-                b.Property<TimeOnly?>("DueTime")
-                    .HasColumnType("time");
-
-                b.Property<bool>("GeofenceEnabled")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("bit")
-                    .HasDefaultValue(true);
-
-                b.Property<int>("GeofenceRadiusMeters")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("int")
-                    .HasDefaultValue(200);
-
-                b.Property<string>("GroupArrivalStatus")
-                    .HasMaxLength(30)
-                    .HasColumnType("nvarchar(30)");
-
-                b.Property<int?>("GroupId")
-                    .HasColumnType("int");
-
-                b.Property<bool>("IsGroupArrival")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("bit")
-                    .HasDefaultValue(false);
-
-                b.Property<bool>("IsTimeBased")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("bit")
-                    .HasDefaultValue(true);
-
-                b.Property<decimal?>("Latitude")
-                    .HasColumnType("decimal(10, 7)");
-
-                b.Property<decimal?>("Longitude")
-                    .HasColumnType("decimal(10, 7)");
-
-                b.Property<DateOnly?>("OccurrenceDate")
-                    .HasColumnType("date");
-
-                b.Property<int?>("RecurrenceSeriesId")
-                    .HasColumnType("int");
-
-                b.Property<string>("Status")
-                    .IsRequired()
-                    .ValueGeneratedOnAdd()
-                    .HasMaxLength(20)
-                    .IsUnicode(false)
-                    .HasColumnType("varchar(20)")
-                    .HasDefaultValue("Pending");
-
-                b.Property<string>("Title")
-                    .IsRequired()
-                    .HasMaxLength(300)
-                    .IsUnicode(false)
-                    .HasColumnType("varchar(300)");
-
-                b.Property<DateTime>("UpdatedAt")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("datetime")
-                    .HasDefaultValueSql("(getdate())");
-
-                b.HasKey("Id")
-                    .HasName("PK__Tasks__3214EC07FA8CA435");
-
-                b.HasIndex("AssignedTo");
-
-                b.HasIndex("CreatedBy");
-
-                b.HasIndex("GroupId");
-
-                b.HasIndex("RecurrenceSeriesId")
-                    .HasDatabaseName("IX_Tasks_RecurrenceSeriesId");
-
-                b.HasIndex("RecurrenceSeriesId", "OccurrenceDate")
-                    .IsUnique()
-                    .HasDatabaseName("UX_Tasks_Recurrence_Occurrence")
-                    .HasFilter("[RecurrenceSeriesId] IS NOT NULL AND [OccurrenceDate] IS NOT NULL");
-
-                b.ToTable("Tasks", t =>
                 {
-                    t.HasTrigger("trg_Tasks_UpdatedAt");
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("ForwardedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetime")
+                        .HasDefaultValueSql("(getdate())");
+
+                    b.Property<int>("ForwardedBy")
+                        .HasColumnType("int");
+
+                    b.Property<int>("ForwardedTo")
+                        .HasColumnType("int");
+
+                    b.Property<int>("OriginalTaskId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id")
+                        .HasName("PK__Forwarde__3214EC075A61EDB1");
+
+                    b.HasIndex("ForwardedBy");
+
+                    b.HasIndex("ForwardedTo");
+
+                    b.HasIndex("OriginalTaskId");
+
+                    b.ToTable("ForwardedTasks");
                 });
 
-                b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
-            });
+            modelBuilder.Entity("TODOLISTAPI.Models.GroupMember", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("AddedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetime")
+                        .HasDefaultValueSql("(getdate())");
+
+                    b.Property<int?>("AddedBy")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("ExpiresAtUtc")
+                        .HasColumnType("datetime");
+
+                    b.Property<int>("GroupId")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("IsTemporary")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
+
+                    b.Property<string>("Name")
+                        .HasMaxLength(150)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(150)");
+
+                    b.Property<string>("Phone")
+                        .HasMaxLength(20)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(20)");
+
+                    b.Property<string>("Role")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(10)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(10)")
+                        .HasDefaultValue("Member");
+
+                    b.Property<int?>("UserId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id")
+                        .HasName("PK__GroupMem__3214EC0784E9E556");
+
+                    b.HasIndex("ExpiresAtUtc")
+                        .HasDatabaseName("IX_GroupMembers_ExpiresAtUtc")
+                        .HasFilter("[ExpiresAtUtc] IS NOT NULL");
+
+                    b.HasIndex("GroupId");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("GroupMembers");
+                });
+
+            modelBuilder.Entity("TODOLISTAPI.Models.GroupsUser", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetime")
+                        .HasDefaultValueSql("(getdate())");
+
+                    b.Property<int>("CreatedBy")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(150)");
+
+                    b.HasKey("Id")
+                        .HasName("PK__GroupsUs__3214EC0767F16719");
+
+                    b.HasIndex("CreatedBy");
+
+                    b.ToTable("GroupsUser", (string)null);
+                });
+
+            modelBuilder.Entity("TODOLISTAPI.Models.Notification", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<bool>("IsRead")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("Message")
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(max)");
+
+                    b.Property<int?>("SenderId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("SentAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetime")
+                        .HasDefaultValueSql("(getdate())");
+
+                    b.Property<int>("TaskId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Type")
+                        .HasMaxLength(30)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(30)");
+
+                    b.Property<int>("UserId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id")
+                        .HasName("PK__Notifica__3214EC07EB8250D3");
+
+                    b.HasIndex("SenderId");
+
+                    b.HasIndex("TaskId");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("Notifications");
+                });
+
+            modelBuilder.Entity("TODOLISTAPI.Models.PersonalContact", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("AddedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetime")
+                        .HasDefaultValueSql("(getdate())");
+
+                    b.Property<int?>("ContactUserId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(150)");
+
+                    b.Property<string>("Phone")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(20)");
+
+                    b.Property<int>("UserId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id")
+                        .HasName("PK_PersonalContacts");
+
+                    b.HasIndex("ContactUserId");
+
+                    b.HasIndex("UserId", "ContactUserId")
+                        .IsUnique()
+                        .HasFilter("[ContactUserId] IS NOT NULL");
+
+                    b.HasIndex("UserId", "Phone")
+                        .IsUnique()
+                        .HasDatabaseName("UX_PersonalContacts_UserId_Phone");
+
+                    b.ToTable("PersonalContacts", (string)null);
+                });
+
+            modelBuilder.Entity("TODOLISTAPI.Models.SnoozeLog", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("SnoozedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetime")
+                        .HasDefaultValueSql("(getdate())");
+
+                    b.Property<int>("TaskId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("UserId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("WakeAt")
+                        .HasColumnType("datetime");
+
+                    b.HasKey("Id")
+                        .HasName("PK__SnoozeLo__3214EC07D8C584B4");
+
+                    b.HasIndex("TaskId");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("SnoozeLogs");
+                });
+
+            modelBuilder.Entity("TODOLISTAPI.Models.Task", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<bool>("ArrivalNotified")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
+
+                    b.Property<DateTime?>("ArrivalNotifiedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("AssignedTo")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetime")
+                        .HasDefaultValueSql("(getdate())");
+
+                    b.Property<int>("CreatedBy")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Description")
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(max)");
+
+                    b.Property<string>("DestinationAddress")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<string>("DestinationName")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<DateOnly?>("DueDate")
+                        .HasColumnType("date");
+
+                    b.Property<TimeOnly?>("DueTime")
+                        .HasColumnType("time");
+
+                    b.Property<bool>("GeofenceEnabled")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(true);
+
+                    b.Property<int>("GeofenceRadiusMeters")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(200);
+
+                    b.Property<string>("GroupArrivalStatus")
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<int?>("GroupId")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("IsGroupArrival")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
+
+                    b.Property<bool>("IsTimeBased")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(true);
+
+                    b.Property<decimal?>("Latitude")
+                        .HasColumnType("decimal(10, 7)");
+
+                    b.Property<decimal?>("Longitude")
+                        .HasColumnType("decimal(10, 7)");
+
+                    b.Property<DateOnly?>("OccurrenceDate")
+                        .HasColumnType("date");
+
+                    b.Property<int?>("RecurrenceSeriesId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(20)")
+                        .HasDefaultValue("Pending");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(300)");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetime")
+                        .HasDefaultValueSql("(getdate())");
+
+                    b.HasKey("Id")
+                        .HasName("PK__Tasks__3214EC07FA8CA435");
+
+                    b.HasIndex("AssignedTo");
+
+                    b.HasIndex("CreatedBy");
+
+                    b.HasIndex("GroupId");
+
+                    b.HasIndex("RecurrenceSeriesId")
+                        .HasDatabaseName("IX_Tasks_RecurrenceSeriesId");
+
+                    b.HasIndex("RecurrenceSeriesId", "OccurrenceDate")
+                        .IsUnique()
+                        .HasDatabaseName("UX_Tasks_Recurrence_Occurrence")
+                        .HasFilter("[RecurrenceSeriesId] IS NOT NULL AND [OccurrenceDate] IS NOT NULL");
+
+                    b.ToTable("Tasks", t =>
+                        {
+                            t.HasTrigger("trg_Tasks_UpdatedAt");
+                        });
+
+                    b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
+                });
 
             modelBuilder.Entity("TODOLISTAPI.Models.TaskAttachment", b =>
-            {
-                b.Property<int>("Id")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("int");
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
 
-                SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
-                b.Property<string>("ContentType")
-                    .IsRequired()
-                    .HasMaxLength(100)
-                    .IsUnicode(false)
-                    .HasColumnType("varchar(100)");
+                    b.Property<string>("ContentType")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(100)");
 
-                b.Property<string>("FileExtension")
-                    .IsRequired()
-                    .HasMaxLength(20)
-                    .IsUnicode(false)
-                    .HasColumnType("varchar(20)");
+                    b.Property<string>("FileExtension")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(20)");
 
-                b.Property<string>("FilePath")
-                    .IsRequired()
-                    .HasMaxLength(500)
-                    .HasColumnType("nvarchar(500)");
+                    b.Property<string>("FilePath")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .IsUnicode(true)
+                        .HasColumnType("nvarchar(500)");
 
-                b.Property<long>("FileSize")
-                    .HasColumnType("bigint");
+                    b.Property<long>("FileSize")
+                        .HasColumnType("bigint");
 
-                b.Property<string>("OriginalFileName")
-                    .IsRequired()
-                    .HasMaxLength(255)
-                    .HasColumnType("nvarchar(255)");
+                    b.Property<string>("OriginalFileName")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .IsUnicode(true)
+                        .HasColumnType("nvarchar(255)");
 
-                b.Property<string>("StoredFileName")
-                    .IsRequired()
-                    .HasMaxLength(255)
-                    .IsUnicode(false)
-                    .HasColumnType("varchar(255)");
+                    b.Property<string>("StoredFileName")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(255)");
 
-                b.Property<int>("TaskId")
-                    .HasColumnType("int");
+                    b.Property<int>("TaskId")
+                        .HasColumnType("int");
 
-                b.Property<DateTime>("UploadedAt")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("datetime")
-                    .HasDefaultValueSql("(getdate())");
+                    b.Property<DateTime>("UploadedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetime")
+                        .HasDefaultValueSql("(getdate())");
 
-                b.Property<int>("UploadedBy")
-                    .HasColumnType("int");
+                    b.Property<int>("UploadedBy")
+                        .HasColumnType("int");
 
-                b.HasKey("Id")
-                    .HasName("PK_TaskAttachments");
+                    b.HasKey("Id")
+                        .HasName("PK_TaskAttachments");
 
-                b.HasIndex("StoredFileName")
-                    .IsUnique()
-                    .HasDatabaseName("UX_TaskAttachments_StoredFileName");
+                    b.HasIndex("StoredFileName")
+                        .IsUnique()
+                        .HasDatabaseName("UX_TaskAttachments_StoredFileName");
 
-                b.HasIndex("UploadedBy")
-                    .HasDatabaseName("IX_TaskAttachments_UploadedBy");
+                    b.HasIndex("UploadedBy")
+                        .HasDatabaseName("IX_TaskAttachments_UploadedBy");
 
-                b.HasIndex("TaskId", "UploadedAt")
-                    .HasDatabaseName("IX_TaskAttachments_Task_UploadedAt");
+                    b.HasIndex("TaskId", "UploadedAt")
+                        .HasDatabaseName("IX_TaskAttachments_Task_UploadedAt");
 
-                b.ToTable("TaskAttachments", (string)null);
-            });
+                    b.ToTable("TaskAttachments", (string)null);
+                });
 
             modelBuilder.Entity("TODOLISTAPI.Models.TaskComment", b =>
-            {
-                b.Property<int>("Id")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("int");
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
 
-                SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
-                b.Property<string>("CommentText")
-                    .IsRequired()
-                    .HasMaxLength(2000)
-                    .IsUnicode(true)
-                    .HasColumnType("nvarchar(2000)");
+                    b.Property<string>("CommentText")
+                        .IsRequired()
+                        .HasMaxLength(2000)
+                        .IsUnicode(true)
+                        .HasColumnType("nvarchar(2000)");
 
-                b.Property<DateTime>("CreatedAt")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("datetime")
-                    .HasDefaultValueSql("(getdate())");
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetime")
+                        .HasDefaultValueSql("(getdate())");
 
-                b.Property<int>("TaskId")
-                    .HasColumnType("int");
+                    b.Property<int>("TaskId")
+                        .HasColumnType("int");
 
-                b.Property<DateTime?>("UpdatedAt")
-                    .HasColumnType("datetime");
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("datetime");
 
-                b.Property<int>("UserId")
-                    .HasColumnType("int");
+                    b.Property<int>("UserId")
+                        .HasColumnType("int");
 
-                b.HasKey("Id")
-                    .HasName("PK_TaskComments");
+                    b.HasKey("Id")
+                        .HasName("PK_TaskComments");
 
-                b.HasIndex("UserId");
+                    b.HasIndex("UserId");
 
-                b.HasIndex("TaskId", "CreatedAt")
-                    .HasDatabaseName("IX_TaskComments_Task_CreatedAt");
+                    b.HasIndex("TaskId", "CreatedAt")
+                        .HasDatabaseName("IX_TaskComments_Task_CreatedAt");
 
-                b.ToTable("TaskComments", (string)null);
-            });
+                    b.ToTable("TaskComments", (string)null);
+                });
 
             modelBuilder.Entity("TODOLISTAPI.Models.TaskDemoTrip", b =>
-            {
-                b.Property<int>("TaskId")
-                    .HasColumnType("int");
+                {
+                    b.Property<int>("TaskId")
+                        .HasColumnType("int");
 
-                b.Property<bool>("ArrivalNotified")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("bit")
-                    .HasDefaultValue(false);
+                    b.Property<bool>("ArrivalNotified")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
 
-                b.Property<DateTime?>("CompletedAt")
-                    .HasColumnType("datetime2");
+                    b.Property<DateTime?>("CompletedAt")
+                        .HasColumnType("datetime2");
 
-                b.Property<bool>("IsRunning")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("bit")
-                    .HasDefaultValue(false);
+                    b.Property<bool>("IsRunning")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
 
-                b.Property<DateTime>("StartedAt")
-                    .HasColumnType("datetime2");
+                    b.Property<DateTime>("StartedAt")
+                        .HasColumnType("datetime2");
 
-                b.HasKey("TaskId");
+                    b.HasKey("TaskId");
 
-                b.ToTable("TaskDemoTrips", (string)null);
-            });
+                    b.ToTable("TaskDemoTrips", (string)null);
+                });
 
             modelBuilder.Entity("TODOLISTAPI.Models.TaskDemoTripMember", b =>
-            {
-                b.Property<int>("Id")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("int");
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
 
-                SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
-                b.Property<DateTime?>("ArrivedAt")
-                    .HasColumnType("datetime2");
+                    b.Property<DateTime?>("ArrivedAt")
+                        .HasColumnType("datetime2");
 
-                b.Property<double>("DistanceMeters")
-                    .HasColumnType("float");
+                    b.Property<double>("DistanceMeters")
+                        .HasColumnType("float");
 
-                b.Property<bool>("HasArrived")
-                    .HasColumnType("bit");
+                    b.Property<bool>("HasArrived")
+                        .HasColumnType("bit");
 
-                b.Property<bool>("IsRunning")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("bit")
-                    .HasDefaultValue(false);
+                    b.Property<bool>("IsRunning")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
 
-                b.Property<decimal>("Latitude")
-                    .HasColumnType("decimal(10, 7)");
+                    b.Property<decimal>("Latitude")
+                        .HasColumnType("decimal(10, 7)");
 
-                b.Property<decimal>("Longitude")
-                    .HasColumnType("decimal(10, 7)");
+                    b.Property<decimal>("Longitude")
+                        .HasColumnType("decimal(10, 7)");
 
-                b.Property<int>("TaskId")
-                    .HasColumnType("int");
+                    b.Property<int>("TaskId")
+                        .HasColumnType("int");
 
-                b.Property<DateTime>("UpdatedAt")
-                    .HasColumnType("datetime2");
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime2");
 
-                b.Property<int>("UserId")
-                    .HasColumnType("int");
+                    b.Property<int>("UserId")
+                        .HasColumnType("int");
 
-                b.HasKey("Id");
+                    b.HasKey("Id");
 
-                b.HasIndex("UserId");
+                    b.HasIndex("UserId");
 
-                b.HasIndex("TaskId", "UserId")
-                    .IsUnique()
-                    .HasDatabaseName("UX_TaskDemoTripMembers_Task_User");
+                    b.HasIndex("TaskId", "UserId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_TaskDemoTripMembers_Task_User");
 
-                b.ToTable("TaskDemoTripMembers", (string)null);
-            });
+                    b.ToTable("TaskDemoTripMembers", (string)null);
+                });
+
+            modelBuilder.Entity("TODOLISTAPI.Models.TaskDependency", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("CreatedBy")
+                        .HasColumnType("int");
+
+                    b.Property<int>("DependsOnTaskId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("TaskId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id")
+                        .HasName("PK_TaskDependencies");
+
+                    b.HasIndex("CreatedBy")
+                        .HasDatabaseName("IX_TaskDependencies_CreatedBy");
+
+                    b.HasIndex("DependsOnTaskId")
+                        .HasDatabaseName("IX_TaskDependencies_DependsOnTaskId");
+
+                    b.HasIndex("TaskId", "DependsOnTaskId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_TaskDependencies_Task_DependsOn");
+
+                    b.ToTable("TaskDependencies", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_TaskDependencies_NotSelf", "[TaskId] <> [DependsOnTaskId]");
+                        });
+                });
 
             modelBuilder.Entity("TODOLISTAPI.Models.TaskMention", b =>
-            {
-                b.Property<int>("Id")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("int");
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
 
-                SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
-                b.Property<DateTime>("MentionedAt")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("datetime")
-                    .HasDefaultValueSql("(getdate())");
+                    b.Property<DateTime>("MentionedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetime")
+                        .HasDefaultValueSql("(getdate())");
 
-                b.Property<int>("MentionedBy")
-                    .HasColumnType("int");
+                    b.Property<int>("MentionedBy")
+                        .HasColumnType("int");
 
-                b.Property<int>("MentionedUserId")
-                    .HasColumnType("int");
+                    b.Property<int>("MentionedUserId")
+                        .HasColumnType("int");
 
-                b.Property<int>("TaskId")
-                    .HasColumnType("int");
+                    b.Property<int>("TaskId")
+                        .HasColumnType("int");
 
-                b.HasKey("Id")
-                    .HasName("PK__TaskMent__3214EC0723C30B6C");
+                    b.HasKey("Id")
+                        .HasName("PK__TaskMent__3214EC0723C30B6C");
 
-                b.HasIndex("MentionedBy");
+                    b.HasIndex("MentionedBy");
 
-                b.HasIndex("MentionedUserId");
+                    b.HasIndex("MentionedUserId");
 
-                b.HasIndex(new[] { "TaskId", "MentionedUserId" }, "UQ_TaskMention")
-                    .IsUnique();
+                    b.HasIndex(new[] { "TaskId", "MentionedUserId" }, "UQ_TaskMention")
+                        .IsUnique();
 
-                b.ToTable("TaskMentions");
-            });
+                    b.ToTable("TaskMentions");
+                });
 
             modelBuilder.Entity("TODOLISTAPI.Models.TaskRecurrence", b =>
-            {
-                b.Property<int>("Id")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("int");
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
 
-                SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
-                b.Property<int?>("AssignedTo")
-                    .HasColumnType("int");
+                    b.Property<int?>("AssignedTo")
+                        .HasColumnType("int");
 
-                b.Property<DateTime>("CreatedAt")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("datetime")
-                    .HasDefaultValueSql("(getdate())");
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetime")
+                        .HasDefaultValueSql("(getdate())");
 
-                b.Property<int>("CreatedBy")
-                    .HasColumnType("int");
+                    b.Property<int>("CreatedBy")
+                        .HasColumnType("int");
 
-                b.Property<int?>("DayOfMonth")
-                    .HasColumnType("int");
+                    b.Property<int?>("DayOfMonth")
+                        .HasColumnType("int");
 
-                b.Property<string>("DaysOfWeek")
-                    .HasMaxLength(20)
-                    .IsUnicode(false)
-                    .HasColumnType("varchar(20)");
+                    b.Property<string>("DaysOfWeek")
+                        .HasMaxLength(20)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(20)");
 
-                b.Property<string>("Description")
-                    .IsUnicode(false)
-                    .HasColumnType("varchar(max)");
+                    b.Property<string>("Description")
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(max)");
 
-                b.Property<TimeOnly?>("DueTime")
-                    .HasColumnType("time");
+                    b.Property<TimeOnly?>("DueTime")
+                        .HasColumnType("time");
 
-                b.Property<bool>("GeofenceEnabled")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("bit")
-                    .HasDefaultValue(true);
+                    b.Property<bool>("GeofenceEnabled")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(true);
 
-                b.Property<int>("GeofenceRadiusMeters")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("int")
-                    .HasDefaultValue(200);
+                    b.Property<int>("GeofenceRadiusMeters")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(200);
 
-                b.Property<int?>("GroupId")
-                    .HasColumnType("int");
+                    b.Property<int?>("GroupId")
+                        .HasColumnType("int");
 
-                b.Property<bool>("IsActive")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("bit")
-                    .HasDefaultValue(true);
+                    b.Property<bool>("IsActive")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(true);
 
-                b.Property<bool>("IsTimeBased")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("bit")
-                    .HasDefaultValue(true);
+                    b.Property<bool>("IsTimeBased")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(true);
 
-                b.Property<decimal?>("Latitude")
-                    .HasColumnType("decimal(10, 7)");
+                    b.Property<decimal?>("Latitude")
+                        .HasColumnType("decimal(10, 7)");
 
-                b.Property<decimal?>("Longitude")
-                    .HasColumnType("decimal(10, 7)");
+                    b.Property<decimal?>("Longitude")
+                        .HasColumnType("decimal(10, 7)");
 
-                b.Property<DateOnly?>("NextOccurrenceDate")
-                    .HasColumnType("date");
+                    b.Property<DateOnly?>("NextOccurrenceDate")
+                        .HasColumnType("date");
 
-                b.Property<string>("RecurrenceType")
-                    .IsRequired()
-                    .HasMaxLength(20)
-                    .IsUnicode(false)
-                    .HasColumnType("varchar(20)");
+                    b.Property<string>("RecurrenceType")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(20)");
 
-                b.Property<DateOnly>("StartDate")
-                    .HasColumnType("date");
+                    b.Property<DateOnly>("StartDate")
+                        .HasColumnType("date");
 
-                b.Property<DateTime?>("StoppedAt")
-                    .HasColumnType("datetime");
+                    b.Property<DateTime?>("StoppedAt")
+                        .HasColumnType("datetime");
 
-                b.Property<int?>("StoppedBy")
-                    .HasColumnType("int");
+                    b.Property<int?>("StoppedBy")
+                        .HasColumnType("int");
 
-                b.Property<string>("Title")
-                    .IsRequired()
-                    .HasMaxLength(300)
-                    .IsUnicode(false)
-                    .HasColumnType("varchar(300)");
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(300)");
 
-                b.Property<DateTime>("UpdatedAt")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("datetime")
-                    .HasDefaultValueSql("(getdate())");
+                    b.Property<DateTime>("UpdatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetime")
+                        .HasDefaultValueSql("(getdate())");
 
-                b.HasKey("Id")
-                    .HasName("PK_TaskRecurrences");
+                    b.HasKey("Id")
+                        .HasName("PK_TaskRecurrences");
 
-                b.HasIndex("CreatedBy", "AssignedTo")
-                    .HasDatabaseName("IX_TaskRecurrences_Owner");
+                    b.HasIndex("CreatedBy", "AssignedTo")
+                        .HasDatabaseName("IX_TaskRecurrences_Owner");
 
-                b.HasIndex("GroupId", "IsActive")
-                    .HasDatabaseName("IX_TaskRecurrences_Group_Active");
+                    b.HasIndex("GroupId", "IsActive")
+                        .HasDatabaseName("IX_TaskRecurrences_Group_Active");
 
-                b.ToTable("TaskRecurrences", (string)null);
-            });
+                    b.ToTable("TaskRecurrences", (string)null);
+                });
 
             modelBuilder.Entity("TODOLISTAPI.Models.TaskRequiredMember", b =>
-            {
-                b.Property<int>("Id")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("int");
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
 
-                SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
-                b.Property<DateTime?>("ArrivedAt")
-                    .HasColumnType("datetime");
+                    b.Property<DateTime?>("ArrivedAt")
+                        .HasColumnType("datetime");
 
-                b.Property<bool>("HasArrived")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("bit")
-                    .HasDefaultValue(false);
+                    b.Property<bool>("HasArrived")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
 
-                b.Property<double?>("LastAccuracyMeters")
-                    .HasColumnType("float");
+                    b.Property<double?>("LastAccuracyMeters")
+                        .HasColumnType("float");
 
-                b.Property<double?>("LastDistanceMeters")
-                    .HasColumnType("float");
+                    b.Property<double?>("LastDistanceMeters")
+                        .HasColumnType("float");
 
-                b.Property<decimal?>("LastLatitude")
-                    .HasColumnType("decimal(9, 6)");
+                    b.Property<decimal?>("LastLatitude")
+                        .HasColumnType("decimal(9, 6)");
 
-                b.Property<DateTime?>("LastLocationAt")
-                    .HasColumnType("datetime");
+                    b.Property<DateTime?>("LastLocationAt")
+                        .HasColumnType("datetime");
 
-                b.Property<decimal?>("LastLongitude")
-                    .HasColumnType("decimal(9, 6)");
+                    b.Property<decimal?>("LastLongitude")
+                        .HasColumnType("decimal(9, 6)");
 
-                b.Property<bool>("LeftLocation")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("bit")
-                    .HasDefaultValue(false);
+                    b.Property<bool>("LeftLocation")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
 
-                b.Property<int>("TaskId")
-                    .HasColumnType("int");
+                    b.Property<int>("TaskId")
+                        .HasColumnType("int");
 
-                b.Property<int>("UserId")
-                    .HasColumnType("int");
+                    b.Property<int>("UserId")
+                        .HasColumnType("int");
 
-                b.HasKey("Id")
-                    .HasName("PK_TaskRequiredMembers");
+                    b.HasKey("Id")
+                        .HasName("PK_TaskRequiredMembers");
 
-                b.HasIndex("UserId")
-                    .HasDatabaseName("IX_TaskRequiredMembers_User");
+                    b.HasIndex("UserId")
+                        .HasDatabaseName("IX_TaskRequiredMembers_User");
 
-                b.HasIndex("TaskId", "HasArrived")
-                    .HasDatabaseName("IX_TaskRequiredMembers_Task_Arrived");
+                    b.HasIndex("TaskId", "HasArrived")
+                        .HasDatabaseName("IX_TaskRequiredMembers_Task_Arrived");
 
-                b.HasIndex("TaskId", "UserId")
-                    .IsUnique()
-                    .HasDatabaseName("UX_TaskRequiredMembers_Task_User");
+                    b.HasIndex("TaskId", "UserId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_TaskRequiredMembers_Task_User");
 
-                b.ToTable("TaskRequiredMembers", (string)null);
-            });
+                    b.ToTable("TaskRequiredMembers", (string)null);
+                });
 
             modelBuilder.Entity("TODOLISTAPI.Models.TaskResponse", b =>
-            {
-                b.Property<int>("Id")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("int");
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
 
-                SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
-                b.Property<DateTime>("RespondedAt")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("datetime")
-                    .HasDefaultValueSql("(getdate())");
+                    b.Property<DateTime>("RespondedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetime")
+                        .HasDefaultValueSql("(getdate())");
 
-                b.Property<string>("Response")
-                    .IsRequired()
-                    .HasMaxLength(20)
-                    .IsUnicode(false)
-                    .HasColumnType("varchar(20)");
+                    b.Property<string>("Response")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(20)");
 
-                b.Property<int>("TaskId")
-                    .HasColumnType("int");
+                    b.Property<int>("TaskId")
+                        .HasColumnType("int");
 
-                b.Property<int>("UserId")
-                    .HasColumnType("int");
+                    b.Property<int>("UserId")
+                        .HasColumnType("int");
 
-                b.HasKey("Id")
-                    .HasName("PK__TaskResp__3214EC0715247833");
+                    b.HasKey("Id")
+                        .HasName("PK__TaskResp__3214EC0715247833");
 
-                b.HasIndex("UserId");
+                    b.HasIndex("UserId");
 
-                b.HasIndex(new[] { "TaskId", "UserId" }, "UQ_TaskResponses")
-                    .IsUnique();
+                    b.HasIndex(new[] { "TaskId", "UserId" }, "UQ_TaskResponses")
+                        .IsUnique();
 
-                b.ToTable("TaskResponses");
-            });
+                    b.ToTable("TaskResponses");
+                });
 
             modelBuilder.Entity("TODOLISTAPI.Models.User", b =>
-            {
-                b.Property<int>("Id")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("int");
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
 
-                SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
-                b.Property<DateTime?>("CreatedAt")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("datetime")
-                    .HasDefaultValueSql("(getdate())");
+                    b.Property<DateTime?>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetime")
+                        .HasDefaultValueSql("(getdate())");
 
-                b.Property<string>("Email")
-                    .IsRequired()
-                    .HasMaxLength(200)
-                    .IsUnicode(false)
-                    .HasColumnType("varchar(200)");
+                    b.Property<string>("Email")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(200)");
 
-                b.Property<string>("FirstName")
-                    .IsRequired()
-                    .HasMaxLength(100)
-                    .IsUnicode(false)
-                    .HasColumnType("varchar(100)");
+                    b.Property<string>("FirstName")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(100)");
 
-                b.Property<bool?>("IsActive")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("bit")
-                    .HasDefaultValue(true);
+                    b.Property<bool?>("IsActive")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(true);
 
-                b.Property<double?>("LastLatitude")
-                    .HasColumnType("float");
+                    b.Property<decimal?>("LastLatitude")
+                        .HasColumnType("decimal(9, 6)");
 
-                b.Property<DateTime?>("LastLocationUpdatedAt")
-                    .HasColumnType("datetime");
+                    b.Property<DateTime?>("LastLocationUpdatedAt")
+                        .HasColumnType("datetime");
 
-                b.Property<double?>("LastLongitude")
-                    .HasColumnType("float");
+                    b.Property<decimal?>("LastLongitude")
+                        .HasColumnType("decimal(9, 6)");
 
-                b.Property<string>("LastName")
-                    .IsRequired()
-                    .HasMaxLength(100)
-                    .IsUnicode(false)
-                    .HasColumnType("varchar(100)");
+                    b.Property<string>("LastName")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(100)");
 
-                b.Property<string>("Password")
-                    .IsRequired()
-                    .HasMaxLength(255)
-                    .IsUnicode(false)
-                    .HasColumnType("varchar(255)");
+                    b.Property<string>("Password")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(255)");
 
-                b.Property<string>("PhoneNumber")
-                    .HasMaxLength(20)
-                    .IsUnicode(false)
-                    .HasColumnType("varchar(20)");
+                    b.Property<string>("PhoneNumber")
+                        .HasMaxLength(20)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(20)");
 
-                b.HasKey("Id")
-                    .HasName("PK__Users__3214EC070A53C32D");
+                    b.HasKey("Id")
+                        .HasName("PK__Users__3214EC070A53C32D");
 
-                b.HasIndex(new[] { "Email" }, "UQ__Users__A9D10534AF9C5684")
-                    .IsUnique();
+                    b.HasIndex(new[] { "Email" }, "UQ__Users__A9D10534AF9C5684")
+                        .IsUnique();
 
-                b.ToTable("Users");
-            });
+                    b.ToTable("Users");
+                });
 
             modelBuilder.Entity("TODOLISTAPI.Models.UserLocation", b =>
-            {
-                b.Property<int>("Id")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("int");
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
 
-                SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
-                b.Property<decimal?>("Accuracy")
-                    .HasColumnType("decimal(10, 2)");
+                    b.Property<decimal?>("Accuracy")
+                        .HasColumnType("decimal(10, 2)");
 
-                b.Property<decimal>("Latitude")
-                    .HasColumnType("decimal(10, 7)");
+                    b.Property<decimal>("Latitude")
+                        .HasColumnType("decimal(10, 7)");
 
-                b.Property<decimal>("Longitude")
-                    .HasColumnType("decimal(10, 7)");
+                    b.Property<decimal>("Longitude")
+                        .HasColumnType("decimal(10, 7)");
 
-                b.Property<DateTime>("UpdatedAt")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("datetime")
-                    .HasDefaultValueSql("(getdate())");
+                    b.Property<DateTime>("UpdatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetime")
+                        .HasDefaultValueSql("(getdate())");
 
-                b.Property<int>("UserId")
-                    .HasColumnType("int");
+                    b.Property<int>("UserId")
+                        .HasColumnType("int");
 
-                b.HasKey("Id")
-                    .HasName("PK__UserLoca__3214EC0747FDD528");
+                    b.HasKey("Id")
+                        .HasName("PK__UserLoca__3214EC0747FDD528");
 
-                b.HasIndex(new[] { "UserId" }, "UQ__UserLoca__1788CC4D56EC433A")
-                    .IsUnique();
+                    b.HasIndex(new[] { "UserId" }, "UQ__UserLoca__1788CC4D56EC433A")
+                        .IsUnique();
 
-                b.ToTable("UserLocations");
-            });
+                    b.ToTable("UserLocations");
+                });
 
             modelBuilder.Entity("TODOLISTAPI.Models.UserSetting", b =>
-            {
-                b.Property<int>("Id")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("int");
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
 
-                SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
-                b.Property<bool>("DarkModeEnabled")
-                    .HasColumnType("bit");
+                    b.Property<bool>("DarkModeEnabled")
+                        .HasColumnType("bit");
 
-                b.Property<bool>("NotificationEnabled")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("bit")
-                    .HasDefaultValue(true);
+                    b.Property<bool>("NotificationEnabled")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(true);
 
-                b.Property<int>("SnoozeMinutes")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("int")
-                    .HasDefaultValue(5);
+                    b.Property<int>("SnoozeMinutes")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(5);
 
-                b.Property<DateTime>("UpdatedAt")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("datetime")
-                    .HasDefaultValueSql("(getdate())");
+                    b.Property<DateTime>("UpdatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetime")
+                        .HasDefaultValueSql("(getdate())");
 
-                b.Property<int>("UserId")
-                    .HasColumnType("int");
+                    b.Property<int>("UserId")
+                        .HasColumnType("int");
 
-                b.HasKey("Id")
-                    .HasName("PK__UserSett__3214EC070E164229");
+                    b.HasKey("Id")
+                        .HasName("PK__UserSett__3214EC070E164229");
 
-                b.HasIndex(new[] { "UserId" }, "UQ__UserSett__1788CC4D7B6F48F8")
-                    .IsUnique();
+                    b.HasIndex(new[] { "UserId" }, "UQ__UserSett__1788CC4D7B6F48F8")
+                        .IsUnique();
 
-                b.ToTable("UserSettings");
-            });
+                    b.ToTable("UserSettings");
+                });
 
             modelBuilder.Entity("TODOLISTAPI.Models.ContactRequest", b =>
-            {
-                b.HasOne("TODOLISTAPI.Models.User", null)
-                    .WithMany()
-                    .HasForeignKey("LowerUserId")
-                    .OnDelete(DeleteBehavior.NoAction)
-                    .IsRequired();
+                {
+                    b.HasOne("TODOLISTAPI.Models.User", null)
+                        .WithMany()
+                        .HasForeignKey("LowerUserId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
 
-                b.HasOne("TODOLISTAPI.Models.User", null)
-                    .WithMany()
-                    .HasForeignKey("RecipientUserId")
-                    .OnDelete(DeleteBehavior.NoAction)
-                    .IsRequired();
+                    b.HasOne("TODOLISTAPI.Models.User", null)
+                        .WithMany()
+                        .HasForeignKey("RecipientUserId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
 
-                b.HasOne("TODOLISTAPI.Models.User", null)
-                    .WithMany()
-                    .HasForeignKey("SenderUserId")
-                    .OnDelete(DeleteBehavior.NoAction)
-                    .IsRequired();
+                    b.HasOne("TODOLISTAPI.Models.User", null)
+                        .WithMany()
+                        .HasForeignKey("SenderUserId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
 
-                b.HasOne("TODOLISTAPI.Models.User", null)
-                    .WithMany()
-                    .HasForeignKey("UpperUserId")
-                    .OnDelete(DeleteBehavior.NoAction)
-                    .IsRequired();
-            });
+                    b.HasOne("TODOLISTAPI.Models.User", null)
+                        .WithMany()
+                        .HasForeignKey("UpperUserId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+                });
 
             modelBuilder.Entity("TODOLISTAPI.Models.ForwardedTask", b =>
-            {
-                b.HasOne("TODOLISTAPI.Models.User", "ForwardedByNavigation")
-                    .WithMany("ForwardedTaskForwardedByNavigations")
-                    .HasForeignKey("ForwardedBy")
-                    .IsRequired()
-                    .HasConstraintName("FK_Forwarded_By");
+                {
+                    b.HasOne("TODOLISTAPI.Models.User", "ForwardedByNavigation")
+                        .WithMany("ForwardedTaskForwardedByNavigations")
+                        .HasForeignKey("ForwardedBy")
+                        .IsRequired()
+                        .HasConstraintName("FK_Forwarded_By");
 
-                b.HasOne("TODOLISTAPI.Models.User", "ForwardedToNavigation")
-                    .WithMany("ForwardedTaskForwardedToNavigations")
-                    .HasForeignKey("ForwardedTo")
-                    .IsRequired()
-                    .HasConstraintName("FK_Forwarded_To");
+                    b.HasOne("TODOLISTAPI.Models.User", "ForwardedToNavigation")
+                        .WithMany("ForwardedTaskForwardedToNavigations")
+                        .HasForeignKey("ForwardedTo")
+                        .IsRequired()
+                        .HasConstraintName("FK_Forwarded_To");
 
-                b.HasOne("TODOLISTAPI.Models.Task", "OriginalTask")
-                    .WithMany("ForwardedTasks")
-                    .HasForeignKey("OriginalTaskId")
-                    .OnDelete(DeleteBehavior.Cascade)
-                    .IsRequired()
-                    .HasConstraintName("FK_Forwarded_Task");
+                    b.HasOne("TODOLISTAPI.Models.Task", "OriginalTask")
+                        .WithMany("ForwardedTasks")
+                        .HasForeignKey("OriginalTaskId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("FK_Forwarded_Task");
 
-                b.Navigation("ForwardedByNavigation");
+                    b.Navigation("ForwardedByNavigation");
 
-                b.Navigation("ForwardedToNavigation");
+                    b.Navigation("ForwardedToNavigation");
 
-                b.Navigation("OriginalTask");
-            });
+                    b.Navigation("OriginalTask");
+                });
 
             modelBuilder.Entity("TODOLISTAPI.Models.GroupMember", b =>
-            {
-                b.HasOne("TODOLISTAPI.Models.GroupsUser", "Group")
-                    .WithMany("GroupMembers")
-                    .HasForeignKey("GroupId")
-                    .OnDelete(DeleteBehavior.Cascade)
-                    .IsRequired()
-                    .HasConstraintName("FK_GroupMembers_Group");
+                {
+                    b.HasOne("TODOLISTAPI.Models.GroupsUser", "Group")
+                        .WithMany("GroupMembers")
+                        .HasForeignKey("GroupId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("FK_GroupMembers_Group");
 
-                b.HasOne("TODOLISTAPI.Models.User", "User")
-                    .WithMany("GroupMembers")
-                    .HasForeignKey("UserId")
-                    .HasConstraintName("FK_GroupMembers_User");
+                    b.HasOne("TODOLISTAPI.Models.User", "User")
+                        .WithMany("GroupMembers")
+                        .HasForeignKey("UserId")
+                        .HasConstraintName("FK_GroupMembers_User");
 
-                b.Navigation("Group");
+                    b.Navigation("Group");
 
-                b.Navigation("User");
-            });
+                    b.Navigation("User");
+                });
 
             modelBuilder.Entity("TODOLISTAPI.Models.GroupsUser", b =>
-            {
-                b.HasOne("TODOLISTAPI.Models.User", "CreatedByNavigation")
-                    .WithMany("GroupsUsers")
-                    .HasForeignKey("CreatedBy")
-                    .IsRequired()
-                    .HasConstraintName("FK_GroupsUser_CreatedBy");
+                {
+                    b.HasOne("TODOLISTAPI.Models.User", "CreatedByNavigation")
+                        .WithMany("GroupsUsers")
+                        .HasForeignKey("CreatedBy")
+                        .IsRequired()
+                        .HasConstraintName("FK_GroupsUser_CreatedBy");
 
-                b.Navigation("CreatedByNavigation");
-            });
+                    b.Navigation("CreatedByNavigation");
+                });
 
             modelBuilder.Entity("TODOLISTAPI.Models.Notification", b =>
-            {
-                b.HasOne("TODOLISTAPI.Models.User", "Sender")
-                    .WithMany("NotificationSenders")
-                    .HasForeignKey("SenderId")
-                    .HasConstraintName("FK_Notifications_Sender");
+                {
+                    b.HasOne("TODOLISTAPI.Models.User", "Sender")
+                        .WithMany("NotificationSenders")
+                        .HasForeignKey("SenderId")
+                        .HasConstraintName("FK_Notifications_Sender");
 
-                b.HasOne("TODOLISTAPI.Models.Task", "Task")
-                    .WithMany("Notifications")
-                    .HasForeignKey("TaskId")
-                    .OnDelete(DeleteBehavior.Cascade)
-                    .IsRequired()
-                    .HasConstraintName("FK_Notifications_Task");
+                    b.HasOne("TODOLISTAPI.Models.Task", "Task")
+                        .WithMany("Notifications")
+                        .HasForeignKey("TaskId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("FK_Notifications_Task");
 
-                b.HasOne("TODOLISTAPI.Models.User", "User")
-                    .WithMany("NotificationUsers")
-                    .HasForeignKey("UserId")
-                    .IsRequired()
-                    .HasConstraintName("FK_Notifications_User");
+                    b.HasOne("TODOLISTAPI.Models.User", "User")
+                        .WithMany("NotificationUsers")
+                        .HasForeignKey("UserId")
+                        .IsRequired()
+                        .HasConstraintName("FK_Notifications_User");
 
-                b.Navigation("Sender");
+                    b.Navigation("Sender");
 
-                b.Navigation("Task");
+                    b.Navigation("Task");
 
-                b.Navigation("User");
-            });
+                    b.Navigation("User");
+                });
 
             modelBuilder.Entity("TODOLISTAPI.Models.PersonalContact", b =>
-            {
-                b.HasOne("TODOLISTAPI.Models.User", null)
-                    .WithMany()
-                    .HasForeignKey("ContactUserId")
-                    .OnDelete(DeleteBehavior.NoAction);
+                {
+                    b.HasOne("TODOLISTAPI.Models.User", null)
+                        .WithMany()
+                        .HasForeignKey("ContactUserId")
+                        .OnDelete(DeleteBehavior.NoAction);
 
-                b.HasOne("TODOLISTAPI.Models.User", "User")
-                    .WithMany("PersonalContacts")
-                    .HasForeignKey("UserId")
-                    .OnDelete(DeleteBehavior.Cascade)
-                    .IsRequired()
-                    .HasConstraintName("FK_PersonalContacts_User");
+                    b.HasOne("TODOLISTAPI.Models.User", "User")
+                        .WithMany("PersonalContacts")
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("FK_PersonalContacts_User");
 
-                b.Navigation("User");
-            });
+                    b.Navigation("User");
+                });
 
             modelBuilder.Entity("TODOLISTAPI.Models.SnoozeLog", b =>
-            {
-                b.HasOne("TODOLISTAPI.Models.Task", "Task")
-                    .WithMany("SnoozeLogs")
-                    .HasForeignKey("TaskId")
-                    .OnDelete(DeleteBehavior.Cascade)
-                    .IsRequired()
-                    .HasConstraintName("FK_Snooze_Task");
+                {
+                    b.HasOne("TODOLISTAPI.Models.Task", "Task")
+                        .WithMany("SnoozeLogs")
+                        .HasForeignKey("TaskId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("FK_Snooze_Task");
 
-                b.HasOne("TODOLISTAPI.Models.User", "User")
-                    .WithMany("SnoozeLogs")
-                    .HasForeignKey("UserId")
-                    .IsRequired()
-                    .HasConstraintName("FK_Snooze_User");
+                    b.HasOne("TODOLISTAPI.Models.User", "User")
+                        .WithMany("SnoozeLogs")
+                        .HasForeignKey("UserId")
+                        .IsRequired()
+                        .HasConstraintName("FK_Snooze_User");
 
-                b.Navigation("Task");
+                    b.Navigation("Task");
 
-                b.Navigation("User");
-            });
+                    b.Navigation("User");
+                });
 
             modelBuilder.Entity("TODOLISTAPI.Models.Task", b =>
-            {
-                b.HasOne("TODOLISTAPI.Models.User", "AssignedToNavigation")
-                    .WithMany("TaskAssignedToNavigations")
-                    .HasForeignKey("AssignedTo")
-                    .HasConstraintName("FK_Tasks_AssignedTo");
+                {
+                    b.HasOne("TODOLISTAPI.Models.User", "AssignedToNavigation")
+                        .WithMany("TaskAssignedToNavigations")
+                        .HasForeignKey("AssignedTo")
+                        .HasConstraintName("FK_Tasks_AssignedTo");
 
-                b.HasOne("TODOLISTAPI.Models.User", "CreatedByNavigation")
-                    .WithMany("TaskCreatedByNavigations")
-                    .HasForeignKey("CreatedBy")
-                    .IsRequired()
-                    .HasConstraintName("FK_Tasks_CreatedBy");
+                    b.HasOne("TODOLISTAPI.Models.User", "CreatedByNavigation")
+                        .WithMany("TaskCreatedByNavigations")
+                        .HasForeignKey("CreatedBy")
+                        .IsRequired()
+                        .HasConstraintName("FK_Tasks_CreatedBy");
 
-                b.HasOne("TODOLISTAPI.Models.GroupsUser", "Group")
-                    .WithMany("Tasks")
-                    .HasForeignKey("GroupId")
-                    .OnDelete(DeleteBehavior.SetNull)
-                    .HasConstraintName("FK_Tasks_Group");
+                    b.HasOne("TODOLISTAPI.Models.GroupsUser", "Group")
+                        .WithMany("Tasks")
+                        .HasForeignKey("GroupId")
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("FK_Tasks_Group");
 
-                b.HasOne("TODOLISTAPI.Models.TaskRecurrence", "RecurrenceSeries")
-                    .WithMany("Tasks")
-                    .HasForeignKey("RecurrenceSeriesId")
-                    .OnDelete(DeleteBehavior.SetNull)
-                    .HasConstraintName("FK_Tasks_RecurrenceSeries");
+                    b.HasOne("TODOLISTAPI.Models.TaskRecurrence", "RecurrenceSeries")
+                        .WithMany("Tasks")
+                        .HasForeignKey("RecurrenceSeriesId")
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("FK_Tasks_RecurrenceSeries");
 
-                b.Navigation("AssignedToNavigation");
+                    b.Navigation("AssignedToNavigation");
 
-                b.Navigation("CreatedByNavigation");
+                    b.Navigation("CreatedByNavigation");
 
-                b.Navigation("Group");
+                    b.Navigation("Group");
 
-                b.Navigation("RecurrenceSeries");
-            });
+                    b.Navigation("RecurrenceSeries");
+                });
 
             modelBuilder.Entity("TODOLISTAPI.Models.TaskAttachment", b =>
-            {
-                b.HasOne("TODOLISTAPI.Models.Task", "Task")
-                    .WithMany("Attachments")
-                    .HasForeignKey("TaskId")
-                    .OnDelete(DeleteBehavior.Cascade)
-                    .IsRequired()
-                    .HasConstraintName("FK_TaskAttachments_Task");
+                {
+                    b.HasOne("TODOLISTAPI.Models.Task", "Task")
+                        .WithMany("Attachments")
+                        .HasForeignKey("TaskId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("FK_TaskAttachments_Task");
 
-                b.HasOne("TODOLISTAPI.Models.User", "UploadedByNavigation")
-                    .WithMany("TaskAttachments")
-                    .HasForeignKey("UploadedBy")
-                    .OnDelete(DeleteBehavior.NoAction)
-                    .IsRequired()
-                    .HasConstraintName("FK_TaskAttachments_UploadedBy");
+                    b.HasOne("TODOLISTAPI.Models.User", "UploadedByNavigation")
+                        .WithMany("TaskAttachments")
+                        .HasForeignKey("UploadedBy")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired()
+                        .HasConstraintName("FK_TaskAttachments_UploadedBy");
 
-                b.Navigation("Task");
+                    b.Navigation("Task");
 
-                b.Navigation("UploadedByNavigation");
-            });
+                    b.Navigation("UploadedByNavigation");
+                });
 
             modelBuilder.Entity("TODOLISTAPI.Models.TaskComment", b =>
-            {
-                b.HasOne("TODOLISTAPI.Models.Task", "Task")
-                    .WithMany("Comments")
-                    .HasForeignKey("TaskId")
-                    .OnDelete(DeleteBehavior.Cascade)
-                    .IsRequired()
-                    .HasConstraintName("FK_TaskComments_Task");
+                {
+                    b.HasOne("TODOLISTAPI.Models.Task", "Task")
+                        .WithMany("Comments")
+                        .HasForeignKey("TaskId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("FK_TaskComments_Task");
 
-                b.HasOne("TODOLISTAPI.Models.User", "User")
-                    .WithMany("TaskComments")
-                    .HasForeignKey("UserId")
-                    .OnDelete(DeleteBehavior.NoAction)
-                    .IsRequired()
-                    .HasConstraintName("FK_TaskComments_User");
+                    b.HasOne("TODOLISTAPI.Models.User", "User")
+                        .WithMany("TaskComments")
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired()
+                        .HasConstraintName("FK_TaskComments_User");
 
-                b.Navigation("Task");
+                    b.Navigation("Task");
 
-                b.Navigation("User");
-            });
+                    b.Navigation("User");
+                });
 
             modelBuilder.Entity("TODOLISTAPI.Models.TaskDemoTrip", b =>
-            {
-                b.HasOne("TODOLISTAPI.Models.Task", "Task")
-                    .WithOne()
-                    .HasForeignKey("TODOLISTAPI.Models.TaskDemoTrip", "TaskId")
-                    .OnDelete(DeleteBehavior.Cascade)
-                    .IsRequired()
-                    .HasConstraintName("FK_TaskDemoTrips_Task");
+                {
+                    b.HasOne("TODOLISTAPI.Models.Task", "Task")
+                        .WithOne()
+                        .HasForeignKey("TODOLISTAPI.Models.TaskDemoTrip", "TaskId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("FK_TaskDemoTrips_Task");
 
-                b.Navigation("Task");
-            });
+                    b.Navigation("Task");
+                });
 
             modelBuilder.Entity("TODOLISTAPI.Models.TaskDemoTripMember", b =>
-            {
-                b.HasOne("TODOLISTAPI.Models.TaskDemoTrip", "Trip")
-                    .WithMany("Members")
-                    .HasForeignKey("TaskId")
-                    .OnDelete(DeleteBehavior.Cascade)
-                    .IsRequired()
-                    .HasConstraintName("FK_TaskDemoTripMembers_Trip");
+                {
+                    b.HasOne("TODOLISTAPI.Models.TaskDemoTrip", "Trip")
+                        .WithMany("Members")
+                        .HasForeignKey("TaskId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("FK_TaskDemoTripMembers_Trip");
 
-                b.HasOne("TODOLISTAPI.Models.User", "User")
-                    .WithMany()
-                    .HasForeignKey("UserId")
-                    .OnDelete(DeleteBehavior.NoAction)
-                    .IsRequired()
-                    .HasConstraintName("FK_TaskDemoTripMembers_User");
+                    b.HasOne("TODOLISTAPI.Models.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired()
+                        .HasConstraintName("FK_TaskDemoTripMembers_User");
 
-                b.Navigation("Trip");
+                    b.Navigation("Trip");
 
-                b.Navigation("User");
-            });
+                    b.Navigation("User");
+                });
+
+            modelBuilder.Entity("TODOLISTAPI.Models.TaskDependency", b =>
+                {
+                    b.HasOne("TODOLISTAPI.Models.User", "CreatedByNavigation")
+                        .WithMany()
+                        .HasForeignKey("CreatedBy")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired()
+                        .HasConstraintName("FK_TaskDependencies_CreatedBy");
+
+                    b.HasOne("TODOLISTAPI.Models.Task", "PrerequisiteTask")
+                        .WithMany()
+                        .HasForeignKey("DependsOnTaskId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("FK_TaskDependencies_PrerequisiteTask");
+
+                    b.HasOne("TODOLISTAPI.Models.Task", "Task")
+                        .WithMany("Dependencies")
+                        .HasForeignKey("TaskId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("FK_TaskDependencies_Task");
+
+                    b.Navigation("CreatedByNavigation");
+
+                    b.Navigation("PrerequisiteTask");
+
+                    b.Navigation("Task");
+                });
 
             modelBuilder.Entity("TODOLISTAPI.Models.TaskMention", b =>
-            {
-                b.HasOne("TODOLISTAPI.Models.User", "MentionedByNavigation")
-                    .WithMany("TaskMentionMentionedByNavigations")
-                    .HasForeignKey("MentionedBy")
-                    .IsRequired()
-                    .HasConstraintName("FK_TaskMentions_MentionedBy");
+                {
+                    b.HasOne("TODOLISTAPI.Models.User", "MentionedByNavigation")
+                        .WithMany("TaskMentionMentionedByNavigations")
+                        .HasForeignKey("MentionedBy")
+                        .IsRequired()
+                        .HasConstraintName("FK_TaskMentions_MentionedBy");
 
-                b.HasOne("TODOLISTAPI.Models.User", "MentionedUser")
-                    .WithMany("TaskMentionMentionedUsers")
-                    .HasForeignKey("MentionedUserId")
-                    .IsRequired()
-                    .HasConstraintName("FK_TaskMentions_MentionedUser");
+                    b.HasOne("TODOLISTAPI.Models.User", "MentionedUser")
+                        .WithMany("TaskMentionMentionedUsers")
+                        .HasForeignKey("MentionedUserId")
+                        .IsRequired()
+                        .HasConstraintName("FK_TaskMentions_MentionedUser");
 
-                b.HasOne("TODOLISTAPI.Models.Task", "Task")
-                    .WithMany("TaskMentions")
-                    .HasForeignKey("TaskId")
-                    .OnDelete(DeleteBehavior.Cascade)
-                    .IsRequired()
-                    .HasConstraintName("FK_TaskMentions_Task");
+                    b.HasOne("TODOLISTAPI.Models.Task", "Task")
+                        .WithMany("TaskMentions")
+                        .HasForeignKey("TaskId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("FK_TaskMentions_Task");
 
-                b.Navigation("MentionedByNavigation");
+                    b.Navigation("MentionedByNavigation");
 
-                b.Navigation("MentionedUser");
+                    b.Navigation("MentionedUser");
 
-                b.Navigation("Task");
-            });
+                    b.Navigation("Task");
+                });
 
             modelBuilder.Entity("TODOLISTAPI.Models.TaskRecurrence", b =>
-            {
-                b.HasOne("TODOLISTAPI.Models.User", "CreatedByNavigation")
-                    .WithMany()
-                    .HasForeignKey("CreatedBy")
-                    .IsRequired()
-                    .HasConstraintName("FK_TaskRecurrences_CreatedBy");
+                {
+                    b.HasOne("TODOLISTAPI.Models.User", "CreatedByNavigation")
+                        .WithMany()
+                        .HasForeignKey("CreatedBy")
+                        .IsRequired()
+                        .HasConstraintName("FK_TaskRecurrences_CreatedBy");
 
-                b.HasOne("TODOLISTAPI.Models.GroupsUser", "Group")
-                    .WithMany()
-                    .HasForeignKey("GroupId")
-                    .OnDelete(DeleteBehavior.SetNull)
-                    .HasConstraintName("FK_TaskRecurrences_Group");
+                    b.HasOne("TODOLISTAPI.Models.GroupsUser", "Group")
+                        .WithMany()
+                        .HasForeignKey("GroupId")
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("FK_TaskRecurrences_Group");
 
-                b.Navigation("CreatedByNavigation");
+                    b.Navigation("CreatedByNavigation");
 
-                b.Navigation("Group");
-            });
+                    b.Navigation("Group");
+                });
 
             modelBuilder.Entity("TODOLISTAPI.Models.TaskRequiredMember", b =>
-            {
-                b.HasOne("TODOLISTAPI.Models.Task", "Task")
-                    .WithMany("RequiredMembers")
-                    .HasForeignKey("TaskId")
-                    .OnDelete(DeleteBehavior.Cascade)
-                    .IsRequired()
-                    .HasConstraintName("FK_TaskRequiredMembers_Task");
+                {
+                    b.HasOne("TODOLISTAPI.Models.Task", "Task")
+                        .WithMany("RequiredMembers")
+                        .HasForeignKey("TaskId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("FK_TaskRequiredMembers_Task");
 
-                b.HasOne("TODOLISTAPI.Models.User", "User")
-                    .WithMany()
-                    .HasForeignKey("UserId")
-                    .OnDelete(DeleteBehavior.NoAction)
-                    .IsRequired()
-                    .HasConstraintName("FK_TaskRequiredMembers_User");
+                    b.HasOne("TODOLISTAPI.Models.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired()
+                        .HasConstraintName("FK_TaskRequiredMembers_User");
 
-                b.Navigation("Task");
+                    b.Navigation("Task");
 
-                b.Navigation("User");
-            });
+                    b.Navigation("User");
+                });
 
             modelBuilder.Entity("TODOLISTAPI.Models.TaskResponse", b =>
-            {
-                b.HasOne("TODOLISTAPI.Models.Task", "Task")
-                    .WithMany("TaskResponses")
-                    .HasForeignKey("TaskId")
-                    .OnDelete(DeleteBehavior.Cascade)
-                    .IsRequired()
-                    .HasConstraintName("FK_TaskResponses_Task");
+                {
+                    b.HasOne("TODOLISTAPI.Models.Task", "Task")
+                        .WithMany("TaskResponses")
+                        .HasForeignKey("TaskId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("FK_TaskResponses_Task");
 
-                b.HasOne("TODOLISTAPI.Models.User", "User")
-                    .WithMany("TaskResponses")
-                    .HasForeignKey("UserId")
-                    .IsRequired()
-                    .HasConstraintName("FK_TaskResponses_User");
+                    b.HasOne("TODOLISTAPI.Models.User", "User")
+                        .WithMany("TaskResponses")
+                        .HasForeignKey("UserId")
+                        .IsRequired()
+                        .HasConstraintName("FK_TaskResponses_User");
 
-                b.Navigation("Task");
+                    b.Navigation("Task");
 
-                b.Navigation("User");
-            });
+                    b.Navigation("User");
+                });
 
             modelBuilder.Entity("TODOLISTAPI.Models.UserLocation", b =>
-            {
-                b.HasOne("TODOLISTAPI.Models.User", "User")
-                    .WithOne("UserLocation")
-                    .HasForeignKey("TODOLISTAPI.Models.UserLocation", "UserId")
-                    .OnDelete(DeleteBehavior.Cascade)
-                    .IsRequired()
-                    .HasConstraintName("FK_UserLocations_User");
+                {
+                    b.HasOne("TODOLISTAPI.Models.User", "User")
+                        .WithOne("UserLocation")
+                        .HasForeignKey("TODOLISTAPI.Models.UserLocation", "UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("FK_UserLocations_User");
 
-                b.Navigation("User");
-            });
+                    b.Navigation("User");
+                });
 
             modelBuilder.Entity("TODOLISTAPI.Models.UserSetting", b =>
-            {
-                b.HasOne("TODOLISTAPI.Models.User", "User")
-                    .WithOne("UserSetting")
-                    .HasForeignKey("TODOLISTAPI.Models.UserSetting", "UserId")
-                    .OnDelete(DeleteBehavior.Cascade)
-                    .IsRequired()
-                    .HasConstraintName("FK_UserSettings_User");
+                {
+                    b.HasOne("TODOLISTAPI.Models.User", "User")
+                        .WithOne("UserSetting")
+                        .HasForeignKey("TODOLISTAPI.Models.UserSetting", "UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("FK_UserSettings_User");
 
-                b.Navigation("User");
-            });
+                    b.Navigation("User");
+                });
 
             modelBuilder.Entity("TODOLISTAPI.Models.GroupsUser", b =>
-            {
-                b.Navigation("GroupMembers");
+                {
+                    b.Navigation("GroupMembers");
 
-                b.Navigation("Tasks");
-            });
+                    b.Navigation("Tasks");
+                });
 
             modelBuilder.Entity("TODOLISTAPI.Models.Task", b =>
-            {
-                b.Navigation("Attachments");
-                b.Navigation("Comments");
+                {
+                    b.Navigation("Attachments");
 
-                b.Navigation("ForwardedTasks");
+                    b.Navigation("Comments");
 
-                b.Navigation("Notifications");
+                    b.Navigation("Dependencies");
 
-                b.Navigation("RequiredMembers");
+                    b.Navigation("ForwardedTasks");
 
-                b.Navigation("SnoozeLogs");
+                    b.Navigation("Notifications");
 
-                b.Navigation("TaskMentions");
+                    b.Navigation("RequiredMembers");
 
-                b.Navigation("TaskResponses");
-            });
+                    b.Navigation("SnoozeLogs");
+
+                    b.Navigation("TaskMentions");
+
+                    b.Navigation("TaskResponses");
+                });
 
             modelBuilder.Entity("TODOLISTAPI.Models.TaskDemoTrip", b =>
-            {
-                b.Navigation("Members");
-            });
+                {
+                    b.Navigation("Members");
+                });
 
             modelBuilder.Entity("TODOLISTAPI.Models.TaskRecurrence", b =>
-            {
-                b.Navigation("Tasks");
-            });
+                {
+                    b.Navigation("Tasks");
+                });
 
             modelBuilder.Entity("TODOLISTAPI.Models.User", b =>
-            {
-                b.Navigation("ForwardedTaskForwardedByNavigations");
+                {
+                    b.Navigation("ForwardedTaskForwardedByNavigations");
 
-                b.Navigation("ForwardedTaskForwardedToNavigations");
+                    b.Navigation("ForwardedTaskForwardedToNavigations");
 
-                b.Navigation("GroupMembers");
+                    b.Navigation("GroupMembers");
 
-                b.Navigation("GroupsUsers");
+                    b.Navigation("GroupsUsers");
 
-                b.Navigation("NotificationSenders");
+                    b.Navigation("NotificationSenders");
 
-                b.Navigation("NotificationUsers");
+                    b.Navigation("NotificationUsers");
 
-                b.Navigation("PersonalContacts");
+                    b.Navigation("PersonalContacts");
 
-                b.Navigation("SnoozeLogs");
+                    b.Navigation("SnoozeLogs");
 
-                b.Navigation("TaskAssignedToNavigations");
+                    b.Navigation("TaskAssignedToNavigations");
 
-                b.Navigation("TaskAttachments");
-                b.Navigation("TaskComments");
+                    b.Navigation("TaskAttachments");
 
-                b.Navigation("TaskCreatedByNavigations");
+                    b.Navigation("TaskComments");
 
-                b.Navigation("TaskMentionMentionedByNavigations");
+                    b.Navigation("TaskCreatedByNavigations");
 
-                b.Navigation("TaskMentionMentionedUsers");
+                    b.Navigation("TaskMentionMentionedByNavigations");
 
-                b.Navigation("TaskResponses");
+                    b.Navigation("TaskMentionMentionedUsers");
 
-                b.Navigation("UserLocation");
+                    b.Navigation("TaskResponses");
 
-                b.Navigation("UserSetting");
-            });
+                    b.Navigation("UserLocation");
+
+                    b.Navigation("UserSetting");
+                });
 #pragma warning restore 612, 618
         }
     }

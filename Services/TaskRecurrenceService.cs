@@ -602,6 +602,29 @@ public sealed class TaskRecurrenceService
             }
         }
 
+        // ---- copy dependencies (Task 4) ----
+        // A generated occurrence inherits the latest occurrence's
+        // prerequisites, mirroring the mention copy above. The new
+        // task has no incoming edges yet, so copying its outgoing
+        // edges cannot create a cycle.
+        if (sourceTaskId.HasValue)
+        {
+            var prerequisiteIds = await _context.TaskDependencies.AsNoTracking()
+                .Where(d => d.TaskId == sourceTaskId.Value)
+                .Select(d => d.DependsOnTaskId)
+                .ToListAsync(cancellationToken);
+
+            foreach (var prerequisiteId in prerequisiteIds)
+            {
+                next.Dependencies.Add(new TaskDependency
+                {
+                    DependsOnTaskId = prerequisiteId,
+                    CreatedBy = series.CreatedBy,
+                    CreatedAt = now
+                });
+            }
+        }
+
         // ---- notifications: the same rules CreateTask already uses ----
         var creatorName = await _context.Users.AsNoTracking()
             .Where(u => u.Id == series.CreatedBy)

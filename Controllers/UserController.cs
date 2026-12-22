@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using System.Security.Claims;
 using TODOLISTAPI.Models;
+using TODOLISTAPI.Services;
 
 namespace TODOLISTAPI.Controllers
 {
@@ -14,9 +15,12 @@ namespace TODOLISTAPI.Controllers
     {
         private readonly TodoSmartAlertsContext _context;
 
-        public UserController(TodoSmartAlertsContext context)
+        private readonly TaskDependencyService _dependencies;
+
+        public UserController(TodoSmartAlertsContext context, TaskDependencyService dependencies)
         {
             _context = context;
+            _dependencies = dependencies;
         }
 
         private bool TryGetUserId(out int userId)
@@ -600,11 +604,16 @@ namespace TODOLISTAPI.Controllers
                     })
                     .ToListAsync();
 
+                // Task 4: additive blocked-state fields (the reminder
+                // scheduler uses them to stay quiet for blocked tasks).
+                var dependencyInfos = await _dependencies.GetInfosAsync(tasks.Select(t => t.id).ToList());
+                var enrichedTasks = TaskDependencyService.Enrich(tasks, t => t.id, dependencyInfos);
+
                 return Ok(new
                 {
                     success = true,
                     message = "Tasks loaded successfully.",
-                    data = tasks
+                    data = enrichedTasks
                 });
             }
             catch (Exception ex)
