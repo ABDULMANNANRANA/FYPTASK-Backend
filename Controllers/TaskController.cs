@@ -3177,6 +3177,279 @@ namespace TODOLISTAPI.Controllers
             }
         }
 
+        // ============================================================
+        // FEATURE 5: EXPORT TASK REPORTS (PERSONAL + GROUP)
+        // ============================================================
+
+        [HttpGet("reports/personal")]
+        public async Task<IActionResult> GetPersonalTaskReport(
+            [FromQuery] string? startDate,
+            [FromQuery] string? endDate,
+            [FromQuery] string? status)
+        {
+            try
+            {
+                var userId = GetCurrentUserId();
+                if (userId == null)
+                {
+                    return Unauthorized(new { success = false, message = "User is not authenticated." });
+                }
+
+                if (!DateOnly.TryParse(startDate, out var start) ||
+                    !DateOnly.TryParse(endDate, out var end))
+                {
+                    return BadRequest(new
+                    {
+                        success = false,
+                        message = "Valid startDate and endDate (YYYY-MM-DD) are required."
+                    });
+                }
+
+                if (end < start)
+                {
+                    return BadRequest(new
+                    {
+                        success = false,
+                        message = "End date cannot be earlier than start date."
+                    });
+                }
+
+                var user = await _context.Users
+                    .AsNoTracking()
+                    .Where(u => u.Id == userId.Value)
+                    .Select(u => new { u.FirstName, u.LastName })
+                    .FirstOrDefaultAsync();
+
+                var userName = user != null
+                    ? ((user.FirstName ?? "") + " " + (user.LastName ?? "")).Trim()
+                    : "User";
+
+                if (string.IsNullOrWhiteSpace(userName))
+                {
+                    userName = "User";
+                }
+
+                var query = _context.Tasks
+                    .AsNoTracking()
+                    .Where(t =>
+                        t.GroupId == null &&
+                        (
+                            t.AssignedTo == userId.Value ||
+                            (t.AssignedTo == null && t.CreatedBy == userId.Value)
+                        ) &&
+                        (
+                            (t.DueDate != null && t.DueDate >= start && t.DueDate <= end) ||
+                            (t.DueDate == null &&
+                             DateOnly.FromDateTime(t.CreatedAt) >= start &&
+                             DateOnly.FromDateTime(t.CreatedAt) <= end)
+                        ));
+
+                var normalizedStatus = (status ?? "").Trim();
+                if (!string.IsNullOrEmpty(normalizedStatus) &&
+                    !normalizedStatus.Equals("All", StringComparison.OrdinalIgnoreCase) &&
+                    !normalizedStatus.Equals("All Statuses", StringComparison.OrdinalIgnoreCase))
+                {
+                    query = query.Where(t => t.Status.ToLower() == normalizedStatus.ToLower());
+                }
+
+                var tasks = await query
+                    .OrderBy(t => t.DueDate)
+                    .ThenBy(t => t.DueTime)
+                    .Select(t => new
+                    {
+                        id = t.Id,
+                        title = t.Title,
+                        description = t.Description,
+                        status = t.Status,
+                        assignee = userName,
+                        isTimeBased = t.IsTimeBased,
+                        dueDate = t.DueDate,
+                        dueTime = t.DueTime,
+                        isLocationBased = t.Latitude != null && t.Longitude != null
+                    })
+                    .ToListAsync();
+
+                var summary = new
+                {
+                    total = tasks.Count,
+                    completed = tasks.Count(t => string.Equals(t.status, "Done", StringComparison.OrdinalIgnoreCase) || string.Equals(t.status, "Completed", StringComparison.OrdinalIgnoreCase)),
+                    pending = tasks.Count(t => string.Equals(t.status, "Pending", StringComparison.OrdinalIgnoreCase)),
+                    snoozed = tasks.Count(t => string.Equals(t.status, "Snoozed", StringComparison.OrdinalIgnoreCase)),
+                    cancelled = tasks.Count(t => string.Equals(t.status, "Cancelled", StringComparison.OrdinalIgnoreCase)),
+                    expired = tasks.Count(t => string.Equals(t.status, "Expired", StringComparison.OrdinalIgnoreCase))
+                };
+
+                return Ok(new
+                {
+                    success = true,
+                    reportType = "Personal",
+                    title = "Personal Task Report",
+                    groupName = (string?)null,
+                    generatedAt = DateTime.Now,
+                    startDate = start,
+                    endDate = end,
+                    statusFilter = string.IsNullOrEmpty(normalizedStatus) ? "All" : normalizedStatus,
+                    summary,
+                    tasks
+                });
+            }
+            catch (Exception)
+            {
+                return StatusCode(500, new
+                {
+                    success = false,
+                    message = "Failed to generate personal task report."
+                });
+            }
+        }
+
+        [HttpGet("reports/group/{groupId:int}")]
+        public async Task<IActionResult> GetGroupTaskReport(
+            int groupId,
+            [FromQuery] string? startDate,
+            [FromQuery] string? endDate,
+            [FromQuery] string? status)
+        {
+            try
+            {
+                var userId = GetCurrentUserId();
+                if (userId == null)
+                {
+                    return Unauthorized(new { success = false, message = "User is not authenticated." });
+                }
+
+                if (!DateOnly.TryParse(startDate, out var start) ||
+                    !DateOnly.TryParse(endDate, out var end))
+                {
+                    return BadRequest(new
+                    {
+                        success = false,
+                        message = "Valid startDate and endDate (YYYY-MM-DD) are required."
+                    });
+                }
+
+                if (end < start)
+                {
+                    return BadRequest(new
+                    {
+                        success = false,
+                        message = "End date cannot be earlier than start date."
+                    });
+                }
+
+                var group = await _context.GroupsUsers
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(g => g.Id == groupId);
+
+                if (group == null)
+                {
+                    return NotFound(new { success = false, message = "Group not found." });
+                }
+
+                var utcNow = TemporaryMembers.NowUtc();
+                var isCreator = group.CreatedBy == userId.Value;
+                var isMember = await _context.GroupMembers
+                    .Where(m => m.GroupId == groupId && m.UserId == userId.Value)
+                    .WhereLive(utcNow)
+                    .AnyAsync();
+
+                if (!isCreator && !isMember)
+                {
+                    return Forbid();
+                }
+
+                var query = _context.Tasks
+                    .AsNoTracking()
+                    .Where(t =>
+                        t.GroupId == groupId &&
+                        (
+                            (t.DueDate != null && t.DueDate >= start && t.DueDate <= end) ||
+                            (t.DueDate == null &&
+                             DateOnly.FromDateTime(t.CreatedAt) >= start &&
+                             DateOnly.FromDateTime(t.CreatedAt) <= end)
+                        ));
+
+                var normalizedStatus = (status ?? "").Trim();
+                if (!string.IsNullOrEmpty(normalizedStatus) &&
+                    !normalizedStatus.Equals("All", StringComparison.OrdinalIgnoreCase) &&
+                    !normalizedStatus.Equals("All Statuses", StringComparison.OrdinalIgnoreCase))
+                {
+                    query = query.Where(t => t.Status.ToLower() == normalizedStatus.ToLower());
+                }
+
+                var rawTasks = await (
+                    from t in query
+                    join assigned in _context.Users
+                        on t.AssignedTo equals assigned.Id into assignedJoin
+                    from assigned in assignedJoin.DefaultIfEmpty()
+                    orderby t.DueDate, t.DueTime
+                    select new
+                    {
+                        id = t.Id,
+                        title = t.Title,
+                        description = t.Description,
+                        status = t.Status,
+                        assignedFirst = assigned != null ? assigned.FirstName : null,
+                        assignedLast = assigned != null ? assigned.LastName : null,
+                        isTimeBased = t.IsTimeBased,
+                        dueDate = t.DueDate,
+                        dueTime = t.DueTime,
+                        isLocationBased = t.Latitude != null && t.Longitude != null,
+                        isGroupArrival = t.IsGroupArrival
+                    })
+                    .ToListAsync();
+
+                var tasks = rawTasks.Select(t =>
+                {
+                    var assigneeName = ((t.assignedFirst ?? "") + " " + (t.assignedLast ?? "")).Trim();
+                    return new
+                    {
+                        t.id,
+                        t.title,
+                        t.description,
+                        t.status,
+                        assignee = string.IsNullOrWhiteSpace(assigneeName) ? "Unassigned" : assigneeName,
+                        t.isTimeBased,
+                        t.dueDate,
+                        t.dueTime,
+                        t.isLocationBased,
+                        t.isGroupArrival
+                    };
+                }).ToList();
+
+                var summary = new
+                {
+                    total = tasks.Count,
+                    completed = tasks.Count(t => string.Equals(t.status, "Done", StringComparison.OrdinalIgnoreCase) || string.Equals(t.status, "Completed", StringComparison.OrdinalIgnoreCase)),
+                    pending = tasks.Count(t => string.Equals(t.status, "Pending", StringComparison.OrdinalIgnoreCase)),
+                    snoozed = tasks.Count(t => string.Equals(t.status, "Snoozed", StringComparison.OrdinalIgnoreCase)),
+                    cancelled = tasks.Count(t => string.Equals(t.status, "Cancelled", StringComparison.OrdinalIgnoreCase)),
+                    expired = tasks.Count(t => string.Equals(t.status, "Expired", StringComparison.OrdinalIgnoreCase))
+                };
+
+                return Ok(new
+                {
+                    success = true,
+                    reportType = "Group",
+                    title = "Group Task Report",
+                    groupName = group.Name,
+                    generatedAt = DateTime.Now,
+                    startDate = start,
+                    endDate = end,
+                    statusFilter = string.IsNullOrEmpty(normalizedStatus) ? "All" : normalizedStatus,
+                    summary,
+                    tasks
+                });
+            }
+            catch (Exception)
+            {
+                return StatusCode(500, new
+                {
+                    success = false,
+                    message = "Failed to generate group task report."
+                });
+            }
+        }
     }
 
     // ============================================================
