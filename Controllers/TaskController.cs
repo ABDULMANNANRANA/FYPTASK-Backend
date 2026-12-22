@@ -573,7 +573,8 @@ namespace TODOLISTAPI.Controllers
                         x.GroupId == groupId &&
                         x.IsTimeBased == isTimeBased &&
                         x.Status != "Done" &&
-                        x.Status != "Cancelled");
+                        x.Status != "Cancelled" &&
+                        x.Status != "Expired");
 
                 switch ((tab ?? "").ToLower())
                 {
@@ -684,7 +685,8 @@ namespace TODOLISTAPI.Controllers
                         ) &&
                         t.Status != "Done" &&
                         t.Status != "Cancelled" &&
-                        t.Status != "Ignored");
+                        t.Status != "Ignored" &&
+                        t.Status != "Expired");
 
                 switch ((tab ?? "").ToLower())
                 {
@@ -1508,6 +1510,7 @@ namespace TODOLISTAPI.Controllers
                         ) &&
                         t.Status != "Done" &&
                         t.Status != "Cancelled" &&
+                        t.Status != "Expired" &&
                         !t.IsGroupArrival &&
                         t.GeofenceEnabled &&
                         t.Latitude != null &&
@@ -1689,6 +1692,40 @@ namespace TODOLISTAPI.Controllers
                     })
                     .ToListAsync();
 
+                var expiredTasks = await baseQuery
+                    .Where(t =>
+                        t.Status == "Expired")
+                    .OrderByDescending(t => t.DueDate)
+                    .ThenByDescending(t => t.DueTime)
+                    .Select(t => new
+                    {
+                        id = t.Id,
+                        title = t.Title,
+                        description = t.Description,
+                        dueDate = t.DueDate,
+                        dueTime = t.DueTime,
+                        isTimeBased = t.IsTimeBased,
+                        status = t.Status,
+                        isCompleted = false,
+                        isExpired = true,
+                        expiredAt = t.UpdatedAt,
+                        groupId = t.GroupId,
+
+                        isLocationBased =
+                            t.Latitude != null &&
+                            t.Longitude != null,
+
+                        latitude = t.Latitude,
+                        longitude = t.Longitude,
+                        geofenceRadiusMeters = t.GeofenceRadiusMeters,
+                        geofenceEnabled = t.GeofenceEnabled,
+
+                        recurrenceSeriesId = t.RecurrenceSeriesId,
+                        occurrenceDate = t.OccurrenceDate,
+                        isRecurring = t.RecurrenceSeriesId != null
+                    })
+                    .ToListAsync();
+
                 return Ok(new
                 {
                     success = true,
@@ -1698,6 +1735,7 @@ namespace TODOLISTAPI.Controllers
                     {
                         pending = Array.Empty<object>(),
                         done = doneTasks,
+                        expired = expiredTasks,
                         upcoming = Array.Empty<object>()
                     },
 
@@ -1705,6 +1743,7 @@ namespace TODOLISTAPI.Controllers
                     {
                         pending = 0,
                         done = doneTasks.Count,
+                        expired = expiredTasks.Count,
                         upcoming = 0
                     }
                 });

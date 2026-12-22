@@ -1453,3 +1453,35 @@ select * from TaskAttachments
 IF NOT EXISTS (SELECT 1 FROM __EFMigrationsHistory WHERE MigrationId = N'20261220171238_AddTaskAttachments')
 INSERT INTO __EFMigrationsHistory (MigrationId, ProductVersion)
 VALUES (N'20261220171238_AddTaskAttachments', N'9.0.18');
+
+
+
+CREATE TABLE TaskComments (
+    Id          int IDENTITY(1,1) PRIMARY KEY,
+    TaskId      int NOT NULL,
+    UserId      int NOT NULL,
+    CommentText nvarchar(2000) NOT NULL,
+    CreatedAt   datetime NOT NULL DEFAULT GETDATE(),
+    UpdatedAt   datetime NULL,
+    FOREIGN KEY (TaskId) REFERENCES Tasks(Id) ON DELETE CASCADE,
+    FOREIGN KEY (UserId) REFERENCES Users(Id)
+);
+GO
+
+CREATE INDEX IX_TaskComments_Task_CreatedAt ON TaskComments(TaskId, CreatedAt);
+CREATE INDEX IX_TaskComments_UserId ON TaskComments(UserId);
+GO
+
+
+SELECT COUNT(*) FROM TaskComments;
+
+INSERT INTO __EFMigrationsHistory (MigrationId, ProductVersion)
+VALUES ('20261221065201_AddTaskComments', '9.0.0');
+SELECT COUNT(*) FROM TaskComment;
+
+
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_TaskComments_Task_CreatedAt' AND object_id = OBJECT_ID('TaskComments'))
+    CREATE INDEX IX_TaskComments_Task_CreatedAt ON TaskComments (TaskId, CreatedAt);
+
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_TaskComments_UserId' AND object_id = OBJECT_ID('TaskComments'))
+    CREATE INDEX IX_TaskComments_UserId ON TaskComments (UserId);
