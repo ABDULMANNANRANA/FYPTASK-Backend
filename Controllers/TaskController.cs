@@ -2534,6 +2534,20 @@ namespace TODOLISTAPI.Controllers
                 // a blocked task is still a pending task.
                 var dashboardDependencyInfos = await _dependencies.GetInfosAsync(
                     taskResult.Select(t => t.id).ToList(), false, HttpContext.RequestAborted);
+
+                // A closed task is never blocked. The dependency service already
+                // leaves out "Done"; also leave out the other closed statuses.
+                string[] closedStatuses = { "Completed", "Cancelled", "Ignored" };
+                foreach (var closed in taskResult.Where(t =>
+                    closedStatuses.Contains(t.status, StringComparer.OrdinalIgnoreCase)))
+                {
+                    if (dashboardDependencyInfos.TryGetValue(closed.id, out var info))
+                    {
+                        info.IsBlocked = false;
+                        info.BlockedReason = null;
+                    }
+                }
+
                 var enrichedTaskResult = TaskDependencyService.Enrich(
                     taskResult, t => t.id, dashboardDependencyInfos);
                 var blockedTaskCount = dashboardDependencyInfos.Values.Count(info => info.IsBlocked);
