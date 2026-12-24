@@ -18,4 +18,7 @@ public partial class GroupsUser
     public virtual ICollection<GroupMember> GroupMembers { get; set; } = new List<GroupMember>();
 
     public virtual ICollection<Task> Tasks { get; set; } = new List<Task>();
+
+    // Group attendance sessions held by this group (see Models/AttendanceSession.cs).
+    public virtual ICollection<AttendanceSession> AttendanceSessions { get; set; } = new List<AttendanceSession>();
 }

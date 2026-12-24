@@ -47,6 +47,8 @@ builder.Services.AddScoped<TaskAttachmentAccess>();
 builder.Services.AddHostedService<TemporaryMemberSweeper>();
 builder.Services.AddHostedService<ContactRequestSchemaCheck>();
 builder.Services.AddHostedService<TaskExpiryService>();
+builder.Services.AddHostedService<AttendanceSessionFinalizer>();
+builder.Services.AddScoped<AttendanceService>();
 
 // =====================================================
 

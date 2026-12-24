@@ -1,0 +1,14 @@
+{
+  "Logging": {
+    "LogLevel": {
+      "Default": "Information",
+      "Microsoft.AspNetCore": "Warning"
+    }
+  },
+
+  "Attendance": {
+    // Development/demo only: allows the "Demo GPS" simulation used in
+    // FYP demonstrations. Production (appsettings.json) keeps this false.
+    "AllowDemoGps": true
+  }
+}

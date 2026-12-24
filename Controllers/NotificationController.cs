@@ -76,6 +76,14 @@ namespace TODOLISTAPI.Controllers
 
                         groupName = n.Task != null && n.Task.Group != null
                             ? n.Task.Group.Name
+                            : null,
+
+                        // Additive (group attendance): attendance notifications have
+                        // no task — these let the inbox open the attendance
+                        // session instead of a task screen.
+                        attendanceSessionId = n.AttendanceSessionId,
+                        attendanceSessionTitle = n.AttendanceSession != null
+                            ? n.AttendanceSession.Title
                             : null
                     })
                     .ToListAsync();

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Microsoft.EntityFrameworkCore;
+using TODOLISTAPI.Services;
 
 namespace TODOLISTAPI.Models;
 
@@ -52,6 +53,12 @@ public partial class TodoSmartAlertsContext : DbContext
     // Task Dependencies (Task 4) — one common table for personal
     // and group task prerequisites. See Models/TaskDependency.cs.
     public virtual DbSet<TaskDependency> TaskDependencies { get; set; }
+
+    // Group Attendance — sessions + per-member records. See
+    // Models/AttendanceSession.cs / AttendanceRecord.cs.
+    public virtual DbSet<AttendanceSession> AttendanceSessions { get; set; }
+
+    public virtual DbSet<AttendanceRecord> AttendanceRecords { get; set; }
 
     public virtual DbSet<User> Users { get; set; }
 
@@ -212,9 +219,24 @@ public partial class TodoSmartAlertsContext : DbContext
                 .HasForeignKey(d => d.SenderId)
                 .HasConstraintName("FK_Notifications_Sender");
 
+            // TaskId is nullable since group attendance (attendance
+            // notifications carry AttendanceSessionId instead). The FK
+            // keeps CASCADE — exactly as it was when the column was
+            // required — so deleting a task still removes its
+            // notifications at the database level; attendance rows
+            // (TaskId NULL) are simply unaffected by it.
             entity.HasOne(d => d.Task).WithMany(p => p.Notifications)
                 .HasForeignKey(d => d.TaskId)
+                .OnDelete(DeleteBehavior.Cascade)
                 .HasConstraintName("FK_Notifications_Task");
+
+            entity.HasOne(d => d.AttendanceSession).WithMany(p => p.Notifications)
+                .HasForeignKey(d => d.AttendanceSessionId)
+                .OnDelete(DeleteBehavior.Cascade)
+                .HasConstraintName("FK_Notifications_AttendanceSession");
+
+            entity.HasIndex(e => e.AttendanceSessionId)
+                .HasDatabaseName("IX_Notifications_AttendanceSessionId");
 
             entity.HasOne(d => d.User).WithMany(p => p.NotificationUsers)
                 .HasForeignKey(d => d.UserId)
@@ -766,6 +788,109 @@ public partial class TodoSmartAlertsContext : DbContext
                 .HasForeignKey(d => d.CreatedBy)
                 .OnDelete(DeleteBehavior.NoAction)
                 .HasConstraintName("FK_TaskDependencies_CreatedBy");
+        });
+
+        // GROUP ATTENDANCE SESSION: one row per scheduled session in an
+        // existing group. Schedule is stored twice on purpose — wall-clock
+        // (AttendanceDate/StartTime/EndTime, displayed verbatim like
+        // Tasks) and the UTC window (StartAtUtc/EndAtUtc, used for every
+        // server comparison). See Models/AttendanceSession.cs.
+        modelBuilder.Entity<AttendanceSession>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("PK_AttendanceSessions");
+
+            entity.ToTable("AttendanceSessions", t =>
+            {
+                t.HasCheckConstraint("CK_AttendanceSessions_Radius", "[RadiusMeters] IN (100, 200, 300, 500)");
+                t.HasCheckConstraint("CK_AttendanceSessions_Window", "[EndAtUtc] > [StartAtUtc]");
+            });
+
+            entity.Property(e => e.Title).HasMaxLength(AttendanceRules.MaxTitleLength);
+            entity.Property(e => e.LocationName).HasMaxLength(AttendanceRules.MaxLocationNameLength);
+            entity.Property(e => e.Latitude).HasColumnType("decimal(9,6)");
+            entity.Property(e => e.Longitude).HasColumnType("decimal(9,6)");
+            entity.Property(e => e.AttendanceDate).HasColumnType("date");
+            entity.Property(e => e.StartAtUtc).HasColumnType("datetime2");
+            entity.Property(e => e.EndAtUtc).HasColumnType("datetime2");
+            entity.Property(e => e.StartNotifiedAt).HasColumnType("datetime2");
+            entity.Property(e => e.Status).HasMaxLength(20).IsUnicode(false);
+            entity.Property(e => e.CreatedAt).HasColumnType("datetime2");
+            entity.Property(e => e.UpdatedAt).HasColumnType("datetime2");
+
+            entity.HasIndex(e => new { e.GroupId, e.AttendanceDate })
+                .HasDatabaseName("IX_AttendanceSessions_Group_Date");
+
+            entity.HasIndex(e => e.StartAtUtc)
+                .HasDatabaseName("IX_AttendanceSessions_StartAtUtc");
+
+            entity.HasOne(d => d.Group)
+                .WithMany(p => p.AttendanceSessions)
+                .HasForeignKey(d => d.GroupId)
+                .OnDelete(DeleteBehavior.Cascade)
+                .HasConstraintName("FK_AttendanceSessions_Group");
+
+            entity.HasOne(d => d.CreatedByNavigation)
+                .WithMany(p => p.CreatedAttendanceSessions)
+                .HasForeignKey(d => d.CreatedBy)
+                .OnDelete(DeleteBehavior.NoAction)
+                .HasConstraintName("FK_AttendanceSessions_CreatedBy");
+        });
+
+        // GROUP ATTENDANCE RECORD: the per-member snapshot row created
+        // with the session. The unique (Session, User) index is what
+        // makes duplicate check-ins structurally impossible. Timestamps
+        // are UTC instants (datetime2) per the attendance UTC strategy.
+        modelBuilder.Entity<AttendanceRecord>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("PK_AttendanceRecords");
+
+            entity.ToTable("AttendanceRecords");
+
+            entity.Property(e => e.CheckInTime).HasColumnType("datetime2");
+            entity.Property(e => e.CheckOutTime).HasColumnType("datetime2");
+            entity.Property(e => e.CheckInLatitude).HasColumnType("decimal(9,6)");
+            entity.Property(e => e.CheckInLongitude).HasColumnType("decimal(9,6)");
+            entity.Property(e => e.CheckOutLatitude).HasColumnType("decimal(9,6)");
+            entity.Property(e => e.CheckOutLongitude).HasColumnType("decimal(9,6)");
+            entity.Property(e => e.LastLatitude).HasColumnType("decimal(9,6)");
+            entity.Property(e => e.LastLongitude).HasColumnType("decimal(9,6)");
+            entity.Property(e => e.FirstOutsideLatitude).HasColumnType("decimal(9,6)");
+            entity.Property(e => e.FirstOutsideLongitude).HasColumnType("decimal(9,6)");
+            entity.Property(e => e.LastLocationAt).HasColumnType("datetime2");
+            entity.Property(e => e.FirstOutsideAtUtc).HasColumnType("datetime2");
+            entity.Property(e => e.ResolvedAt).HasColumnType("datetime2");
+            entity.Property(e => e.AttendanceStatus).HasMaxLength(20).IsUnicode(false);
+            entity.Property(e => e.CheckOutSource).HasMaxLength(10).IsUnicode(false);
+            entity.Property(e => e.CreatedAt).HasColumnType("datetime2");
+            entity.Property(e => e.UpdatedAt).HasColumnType("datetime2");
+
+            entity.HasIndex(e => new { e.AttendanceSessionId, e.UserId })
+                .IsUnique()
+                .HasDatabaseName("UX_AttendanceRecords_Session_User");
+
+            entity.HasIndex(e => e.UserId)
+                .HasDatabaseName("IX_AttendanceRecords_UserId");
+
+            entity.HasIndex(e => new { e.UserId, e.AttendanceStatus })
+                .HasDatabaseName("IX_AttendanceRecords_User_Status");
+
+            entity.HasOne(d => d.Session)
+                .WithMany(p => p.Records)
+                .HasForeignKey(d => d.AttendanceSessionId)
+                .OnDelete(DeleteBehavior.Cascade)
+                .HasConstraintName("FK_AttendanceRecords_Session");
+
+            entity.HasOne(d => d.User)
+                .WithMany(p => p.AttendanceRecords)
+                .HasForeignKey(d => d.UserId)
+                .OnDelete(DeleteBehavior.NoAction)
+                .HasConstraintName("FK_AttendanceRecords_User");
+
+            entity.HasOne(d => d.ResolvedByNavigation)
+                .WithMany(p => p.ResolvedAttendanceRecords)
+                .HasForeignKey(d => d.ResolvedBy)
+                .OnDelete(DeleteBehavior.NoAction)
+                .HasConstraintName("FK_AttendanceRecords_ResolvedBy");
         });
 
         OnModelCreatingPartial(modelBuilder);

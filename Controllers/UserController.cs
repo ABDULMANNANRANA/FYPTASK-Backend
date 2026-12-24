@@ -137,6 +137,13 @@ namespace TODOLISTAPI.Controllers
                             ? n.Task.Title
                             : null,
 
+                        // Additive (group attendance) — see NotificationController.
+                        attendanceSessionId = n.AttendanceSessionId,
+                        attendanceSessionTitle = n.AttendanceSession != null
+                            ? n.AttendanceSession.Title
+                            : null,
+                        type = n.Type,
+
                         message = n.Message,
 
                         sentAt = n.SentAt,

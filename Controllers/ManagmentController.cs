@@ -1141,6 +1141,32 @@ namespace TODOLISTAPI.Controllers
                     });
                 }
 
+                // A past due date/time would expire the task the moment it
+                // is created (the expiry sweep marks it Expired and the
+                // dashboards hide it), so reject it at creation instead.
+                // Wall-clock comparison matches the app's existing
+                // local date/time convention (see TaskExpiryService).
+                if (model.IsTimeBased.Value)
+                {
+                    var dueDateTime = model.DueDate.Value.ToDateTime(model.DueTime!.Value);
+                    if (dueDateTime <= DateTime.Now)
+                    {
+                        return BadRequest(new
+                        {
+                            success = false,
+                            message = "Due date and time must be in the future. Please choose a future due date and time."
+                        });
+                    }
+                }
+                else if (model.DueDate.Value < DateOnly.FromDateTime(DateTime.Now))
+                {
+                    return BadRequest(new
+                    {
+                        success = false,
+                        message = "Due date cannot be in the past. Please choose today or a future date."
+                    });
+                }
+
                 if (model.Latitude.HasValue != model.Longitude.HasValue)
                 {
                     return BadRequest(new

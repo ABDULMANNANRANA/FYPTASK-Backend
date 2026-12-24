@@ -2317,6 +2317,342 @@ namespace TODOLISTAPI.Controllers
             }
         }
 
+        // ============================================================
+        // TASK COMMENTS
+        // ------------------------------------------------------------
+        // One endpoint set serves personal AND group tasks (single
+        // TaskComments table; the kind is decided by Tasks.GroupId):
+        //   GET    api/Task/{taskId}/comments        list, oldest first
+        //   POST   api/Task/{taskId}/comments        add a comment
+        //   PUT    api/Task/comments/{commentId}     edit your own
+        //   DELETE api/Task/comments/{commentId}     delete your own
+        //
+        // Permissions mirror TaskAttachmentAccess exactly:
+        // personal tasks - creator only; group tasks - the group's
+        // creator or a currently live member (a member who has left
+        // loses access immediately, including to their old comments).
+        // Edit/delete additionally require authorship. The user id
+        // always comes from the token, never the body.
+        // ============================================================
+
+        public const int CommentMaxLength = 2000;
+
+        public class CommentTextDto
+        {
+            public string? CommentText { get; set; }
+        }
+
+        private static string CommentAuthorName(User? user) =>
+            user == null ? "" : ((user.FirstName ?? "") + " " + (user.LastName ?? "")).Trim();
+
+        private static object CommentView(TaskComment comment, string? authorName, int currentUserId) => new
+        {
+            id = comment.Id,
+            authorName = authorName ?? "",
+            commentText = comment.CommentText,
+            createdAt = comment.CreatedAt,
+            updatedAt = comment.UpdatedAt,
+            isOwnComment = comment.UserId == currentUserId
+        };
+
+        private async Task<bool> CanAccessTaskCommentsAsync(
+            int? groupId, int taskCreatedBy, int userId, CancellationToken cancellationToken)
+        {
+            if (groupId == null)
+            {
+                // PERSONAL TASK - its creator and nobody else.
+                return taskCreatedBy == userId;
+            }
+
+            // GROUP TASK - the GROUP's creator (GroupsUsers.CreatedBy,
+            // not the task's creator) or a currently live member.
+            var groupCreatedBy = await _context.GroupsUsers
+                .AsNoTracking()
+                .Where(g => g.Id == groupId.Value)
+                .Select(g => (int?)g.CreatedBy)
+                .FirstOrDefaultAsync(cancellationToken);
+
+            if (groupCreatedBy.HasValue && groupCreatedBy.Value == userId)
+            {
+                return true;
+            }
+
+            var utcNow = TemporaryMembers.NowUtc();
+
+            return await _context.GroupMembers
+                .AsNoTracking()
+                .Where(m => m.GroupId == groupId.Value && m.UserId == userId)
+                .WhereLive(utcNow)
+                .AnyAsync(cancellationToken);
+        }
+
+        private string? ValidateCommentText(string? raw)
+        {
+            var text = raw?.Trim();
+            if (string.IsNullOrEmpty(text)) return "Comment text is required.";
+            if (text.Length > CommentMaxLength) return $"Comment must be {CommentMaxLength} characters or fewer.";
+            return null;
+        }
+
+        [HttpGet("{taskId:int}/comments")]
+        public async Task<IActionResult> GetTaskComments(int taskId, CancellationToken cancellationToken)
+        {
+            try
+            {
+                var userId = GetCurrentUserId();
+                if (userId == null)
+                {
+                    return Unauthorized(new { success = false, message = "User is not authenticated." });
+                }
+
+                if (taskId <= 0)
+                {
+                    return BadRequest(new { success = false, message = "TaskId is required." });
+                }
+
+                var task = await _context.Tasks
+                    .AsNoTracking()
+                    .Where(t => t.Id == taskId)
+                    .Select(t => new { t.Id, t.GroupId, t.CreatedBy })
+                    .FirstOrDefaultAsync(cancellationToken);
+
+                if (task == null)
+                {
+                    return NotFound(new { success = false, message = "Task not found." });
+                }
+
+                if (!await CanAccessTaskCommentsAsync(task.GroupId, task.CreatedBy, userId.Value, cancellationToken))
+                {
+                    return StatusCode(403, new { success = false, message = "You do not have permission to view comments for this task." });
+                }
+
+                var comments = await _context.TaskComments
+                    .AsNoTracking()
+                    .Include(c => c.User)
+                    .Where(c => c.TaskId == taskId)
+                    .OrderBy(c => c.CreatedAt)
+                    .ThenBy(c => c.Id)
+                    .ToListAsync(cancellationToken);
+
+                return Ok(new
+                {
+                    success = true,
+                    data = comments
+                        .Select(c => CommentView(c, CommentAuthorName(c.User), userId.Value))
+                        .ToList()
+                });
+            }
+            catch (Exception)
+            {
+                return StatusCode(500, new { success = false, message = "An internal server error occurred." });
+            }
+        }
+
+        [HttpPost("{taskId:int}/comments")]
+        public async Task<IActionResult> AddTaskComment(
+            int taskId, [FromBody] CommentTextDto dto, CancellationToken cancellationToken)
+        {
+            try
+            {
+                var userId = GetCurrentUserId();
+                if (userId == null)
+                {
+                    return Unauthorized(new { success = false, message = "User is not authenticated." });
+                }
+
+                if (taskId <= 0)
+                {
+                    return BadRequest(new { success = false, message = "TaskId is required." });
+                }
+
+                if (ValidateCommentText(dto?.CommentText) is string validationError)
+                {
+                    return BadRequest(new { success = false, message = validationError });
+                }
+
+                var task = await _context.Tasks
+                    .AsNoTracking()
+                    .Where(t => t.Id == taskId)
+                    .Select(t => new { t.Id, t.GroupId, t.CreatedBy })
+                    .FirstOrDefaultAsync(cancellationToken);
+
+                if (task == null)
+                {
+                    return NotFound(new { success = false, message = "Task not found." });
+                }
+
+                if (!await CanAccessTaskCommentsAsync(task.GroupId, task.CreatedBy, userId.Value, cancellationToken))
+                {
+                    return StatusCode(403, new { success = false, message = "You do not have permission to comment on this task." });
+                }
+
+                var comment = new TaskComment
+                {
+                    TaskId = taskId,
+                    UserId = userId.Value,
+                    CommentText = dto.CommentText!.Trim(),
+                    CreatedAt = DateTime.Now,
+                    UpdatedAt = null
+                };
+
+                _context.TaskComments.Add(comment);
+                await _context.SaveChangesAsync(cancellationToken);
+
+                var authorName = await _context.Users
+                    .AsNoTracking()
+                    .Where(u => u.Id == userId.Value)
+                    .Select(u => ((u.FirstName ?? "") + " " + (u.LastName ?? "")).Trim())
+                    .FirstOrDefaultAsync(cancellationToken);
+
+                return StatusCode(201, new
+                {
+                    success = true,
+                    message = "Comment added successfully.",
+                    data = CommentView(comment, authorName, userId.Value)
+                });
+            }
+            catch (Exception)
+            {
+                return StatusCode(500, new { success = false, message = "An internal server error occurred." });
+            }
+        }
+
+        [HttpPut("comments/{commentId:int}")]
+        public async Task<IActionResult> UpdateTaskComment(
+            int commentId, [FromBody] CommentTextDto dto, CancellationToken cancellationToken)
+        {
+            try
+            {
+                var userId = GetCurrentUserId();
+                if (userId == null)
+                {
+                    return Unauthorized(new { success = false, message = "User is not authenticated." });
+                }
+
+                if (ValidateCommentText(dto?.CommentText) is string validationError)
+                {
+                    return BadRequest(new { success = false, message = validationError });
+                }
+
+                var existing = await _context.TaskComments
+                    .AsNoTracking()
+                    .Where(c => c.Id == commentId)
+                    .Select(c => new { c.Id, c.TaskId, c.UserId })
+                    .FirstOrDefaultAsync(cancellationToken);
+
+                if (existing == null)
+                {
+                    return NotFound(new { success = false, message = "Comment not found." });
+                }
+
+                var task = await _context.Tasks
+                    .AsNoTracking()
+                    .Where(t => t.Id == existing.TaskId)
+                    .Select(t => new { t.Id, t.GroupId, t.CreatedBy })
+                    .FirstOrDefaultAsync(cancellationToken);
+
+                if (task == null)
+                {
+                    return NotFound(new { success = false, message = "Task not found." });
+                }
+
+                if (!await CanAccessTaskCommentsAsync(task.GroupId, task.CreatedBy, userId.Value, cancellationToken))
+                {
+                    return StatusCode(403, new { success = false, message = "You do not have permission to comment on this task." });
+                }
+
+                if (existing.UserId != userId.Value)
+                {
+                    return StatusCode(403, new { success = false, message = "You do not have permission to edit this comment." });
+                }
+
+                var comment = await _context.TaskComments
+                    .FirstAsync(c => c.Id == commentId, cancellationToken);
+
+                comment.CommentText = dto.CommentText!.Trim();
+                comment.UpdatedAt = DateTime.Now;
+                await _context.SaveChangesAsync(cancellationToken);
+
+                var authorName = await _context.Users
+                    .AsNoTracking()
+                    .Where(u => u.Id == userId.Value)
+                    .Select(u => ((u.FirstName ?? "") + " " + (u.LastName ?? "")).Trim())
+                    .FirstOrDefaultAsync(cancellationToken);
+
+                return Ok(new
+                {
+                    success = true,
+                    message = "Comment updated successfully.",
+                    data = CommentView(comment, authorName, userId.Value)
+                });
+            }
+            catch (Exception)
+            {
+                return StatusCode(500, new { success = false, message = "An internal server error occurred." });
+            }
+        }
+
+        [HttpDelete("comments/{commentId:int}")]
+        public async Task<IActionResult> DeleteTaskComment(int commentId, CancellationToken cancellationToken)
+        {
+            try
+            {
+                var userId = GetCurrentUserId();
+                if (userId == null)
+                {
+                    return Unauthorized(new { success = false, message = "User is not authenticated." });
+                }
+
+                var existing = await _context.TaskComments
+                    .AsNoTracking()
+                    .Where(c => c.Id == commentId)
+                    .Select(c => new { c.Id, c.TaskId, c.UserId })
+                    .FirstOrDefaultAsync(cancellationToken);
+
+                if (existing == null)
+                {
+                    return NotFound(new { success = false, message = "Comment not found." });
+                }
+
+                var task = await _context.Tasks
+                    .AsNoTracking()
+                    .Where(t => t.Id == existing.TaskId)
+                    .Select(t => new { t.Id, t.GroupId, t.CreatedBy })
+                    .FirstOrDefaultAsync(cancellationToken);
+
+                if (task == null)
+                {
+                    return NotFound(new { success = false, message = "Task not found." });
+                }
+
+                if (!await CanAccessTaskCommentsAsync(task.GroupId, task.CreatedBy, userId.Value, cancellationToken))
+                {
+                    return StatusCode(403, new { success = false, message = "You do not have permission to comment on this task." });
+                }
+
+                if (existing.UserId != userId.Value)
+                {
+                    return StatusCode(403, new { success = false, message = "You do not have permission to delete this comment." });
+                }
+
+                var comment = await _context.TaskComments
+                    .FirstAsync(c => c.Id == commentId, cancellationToken);
+
+                _context.TaskComments.Remove(comment);
+                await _context.SaveChangesAsync(cancellationToken);
+
+                return Ok(new
+                {
+                    success = true,
+                    message = "Comment deleted successfully."
+                });
+            }
+            catch (Exception)
+            {
+                return StatusCode(500, new { success = false, message = "An internal server error occurred." });
+            }
+        }
+
         [HttpGet("group/{groupId}/dashboard")]
         public async Task<IActionResult> GetGroupDashboard(int groupId)
         {
@@ -2481,7 +2817,7 @@ namespace TODOLISTAPI.Controllers
                     join s in _context.Users
                         on n.SenderId equals s.Id into senderJoin
                     from s in senderJoin.DefaultIfEmpty()
-                    where taskIds.Contains(n.TaskId)
+                    where n.TaskId != null && taskIds.Contains(n.TaskId.Value) // TaskId nullable since group attendance (attendance notifications have no task)
                     orderby n.SentAt descending
                     select new
                     {

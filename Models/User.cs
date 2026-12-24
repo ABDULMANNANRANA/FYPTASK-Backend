@@ -59,6 +59,13 @@ public partial class User
 
     public virtual ICollection<TaskResponse> TaskResponses { get; set; } = new List<TaskResponse>();
 
+    // Group attendance: sessions this user administers, sessions records, resolutions (see Models/AttendanceRecord.cs).
+    public virtual ICollection<AttendanceSession> CreatedAttendanceSessions { get; set; } = new List<AttendanceSession>();
+
+    public virtual ICollection<AttendanceRecord> AttendanceRecords { get; set; } = new List<AttendanceRecord>();
+
+    public virtual ICollection<AttendanceRecord> ResolvedAttendanceRecords { get; set; } = new List<AttendanceRecord>();
+
 
     public virtual UserLocation? UserLocation { get; set; }
 
