@@ -289,6 +289,97 @@ namespace TODOLISTAPI.Migrations
                 });
             });
 
+            modelBuilder.Entity("TODOLISTAPI.Models.DevLocationOverride", b =>
+            {
+                b.Property<int>("UserId")
+                    .HasColumnType("int");
+
+                b.Property<string>("Label")
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)");
+
+                b.Property<decimal>("Latitude")
+                    .HasColumnType("decimal(9,6)");
+
+                b.Property<decimal>("Longitude")
+                    .HasColumnType("decimal(9,6)");
+
+                b.Property<DateTime>("UpdatedAt")
+                    .HasColumnType("datetime2");
+
+                b.HasKey("UserId")
+                    .HasName("PK_DevLocationOverrides");
+
+                b.ToTable("DevLocationOverrides", (string)null);
+            });
+
+            modelBuilder.Entity("TODOLISTAPI.Models.DeviceToken", b =>
+            {
+                b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                b.Property<string>("AppVersion")
+                    .HasMaxLength(64)
+                    .HasColumnType("nvarchar(64)");
+
+                b.Property<DateTime>("CreatedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("DeviceId")
+                    .HasMaxLength(128)
+                    .HasColumnType("nvarchar(128)");
+
+                b.Property<int>("FailureCount")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int")
+                    .HasDefaultValue(0);
+
+                b.Property<bool>("IsActive")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("bit")
+                    .HasDefaultValue(true);
+
+                b.Property<string>("LastError")
+                    .HasMaxLength(300)
+                    .HasColumnType("nvarchar(300)");
+
+                b.Property<DateTime>("LastSeenAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("Platform")
+                    .IsRequired()
+                    .HasMaxLength(20)
+                    .IsUnicode(false)
+                    .HasColumnType("varchar(20)");
+
+                b.Property<string>("Token")
+                    .IsRequired()
+                    .HasMaxLength(255)
+                    .IsUnicode(false)
+                    .HasColumnType("varchar(255)");
+
+                b.Property<DateTime>("UpdatedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<int>("UserId")
+                    .HasColumnType("int");
+
+                b.HasKey("Id")
+                    .HasName("PK_DeviceTokens");
+
+                b.HasIndex("Token")
+                    .IsUnique()
+                    .HasDatabaseName("UX_DeviceTokens_Token");
+
+                b.HasIndex("UserId", "IsActive")
+                    .HasDatabaseName("IX_DeviceTokens_UserId_IsActive");
+
+                b.ToTable("DeviceTokens", (string)null);
+            });
+
             modelBuilder.Entity("TODOLISTAPI.Models.ForwardedTask", b =>
             {
                 b.Property<int>("Id")
@@ -672,6 +763,131 @@ namespace TODOLISTAPI.Migrations
                 });
 
                 b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
+            });
+
+            modelBuilder.Entity("TODOLISTAPI.Models.TaskAssignmentProcess", b =>
+            {
+                b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                b.Property<string>("CancelReason")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)");
+
+                b.Property<DateTime?>("CompletedAt")
+                    .HasColumnType("datetime2");
+
+                b.Property<int>("CreatedBy")
+                    .HasColumnType("int");
+
+                b.Property<int?>("CurrentMemberUserId")
+                    .HasColumnType("int");
+
+                b.Property<int?>("CurrentRequestId")
+                    .HasColumnType("int");
+
+                b.Property<int>("GroupId")
+                    .HasColumnType("int");
+
+                b.Property<int>("OffersSent")
+                    .HasColumnType("int");
+
+                b.Property<string>("ProcessStatus")
+                    .IsRequired()
+                    .HasMaxLength(20)
+                    .IsUnicode(false)
+                    .HasColumnType("varchar(20)");
+
+                b.Property<int>("ResponseTimeoutMinutes")
+                    .HasColumnType("int");
+
+                b.Property<DateTime>("StartedAt")
+                    .HasColumnType("datetime2");
+
+                b.Property<int>("TaskId")
+                    .HasColumnType("int");
+
+                b.HasKey("Id")
+                    .HasName("PK_TaskAssignmentProcesses");
+
+                b.HasIndex("CreatedBy");
+
+                b.HasIndex("TaskId")
+                    .IsUnique()
+                    .HasDatabaseName("IX_TaskAssignmentProcesses_TaskId")
+                    .HasFilter("[ProcessStatus] = 'Pending'");
+
+                b.HasIndex("GroupId", "ProcessStatus")
+                    .HasDatabaseName("IX_TaskAssignmentProcesses_Group_Status");
+
+                b.ToTable("TaskAssignmentProcesses", (string)null);
+            });
+
+            modelBuilder.Entity("TODOLISTAPI.Models.TaskAssignmentRequest", b =>
+            {
+                b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                b.Property<double>("DistanceInMeters")
+                    .HasColumnType("float");
+
+                b.Property<int>("GroupId")
+                    .HasColumnType("int");
+
+                b.Property<bool>("IsSimulatedLocation")
+                    .HasColumnType("bit");
+
+                b.Property<DateTime>("OfferedAt")
+                    .HasColumnType("datetime2");
+
+                b.Property<int>("OfferedToUserId")
+                    .HasColumnType("int");
+
+                b.Property<int>("ProcessId")
+                    .HasColumnType("int");
+
+                b.Property<string>("RequestStatus")
+                    .IsRequired()
+                    .HasMaxLength(20)
+                    .IsUnicode(false)
+                    .HasColumnType("varchar(20)");
+
+                b.Property<DateTime?>("RespondedAt")
+                    .HasColumnType("datetime2");
+
+                b.Property<DateTime>("ResponseDeadline")
+                    .HasColumnType("datetime2");
+
+                b.Property<int>("SequenceNumber")
+                    .HasColumnType("int");
+
+                b.Property<int>("TaskId")
+                    .HasColumnType("int");
+
+                b.HasKey("Id")
+                    .HasName("PK_TaskAssignmentRequests");
+
+                b.HasIndex("ProcessId")
+                    .IsUnique()
+                    .HasDatabaseName("UX_TaskAssignmentRequests_ActivePerProcess")
+                    .HasFilter("[RequestStatus] = 'Pending'");
+
+                b.HasIndex("TaskId")
+                    .HasDatabaseName("IX_TaskAssignmentRequests_TaskId");
+
+                b.HasIndex("OfferedToUserId", "RequestStatus")
+                    .HasDatabaseName("IX_TaskAssignmentRequests_Recipient_Status");
+
+                b.HasIndex("ProcessId", "SequenceNumber")
+                    .HasDatabaseName("IX_TaskAssignmentRequests_Process_Seq");
+
+                b.ToTable("TaskAssignmentRequests", (string)null);
             });
 
             modelBuilder.Entity("TODOLISTAPI.Models.TaskAttachment", b =>
@@ -1341,6 +1557,30 @@ namespace TODOLISTAPI.Migrations
                     .IsRequired();
             });
 
+            modelBuilder.Entity("TODOLISTAPI.Models.DevLocationOverride", b =>
+            {
+                b.HasOne("TODOLISTAPI.Models.User", "User")
+                    .WithMany()
+                    .HasForeignKey("UserId")
+                    .OnDelete(DeleteBehavior.NoAction)
+                    .IsRequired()
+                    .HasConstraintName("FK_DevLocationOverrides_User");
+
+                b.Navigation("User");
+            });
+
+            modelBuilder.Entity("TODOLISTAPI.Models.DeviceToken", b =>
+            {
+                b.HasOne("TODOLISTAPI.Models.User", "User")
+                    .WithMany("DeviceTokens")
+                    .HasForeignKey("UserId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired()
+                    .HasConstraintName("FK_DeviceTokens_Users");
+
+                b.Navigation("User");
+            });
+
             modelBuilder.Entity("TODOLISTAPI.Models.ForwardedTask", b =>
             {
                 b.HasOne("TODOLISTAPI.Models.User", "ForwardedByNavigation")
@@ -1502,6 +1742,44 @@ namespace TODOLISTAPI.Migrations
                 b.Navigation("Group");
 
                 b.Navigation("RecurrenceSeries");
+            });
+
+            modelBuilder.Entity("TODOLISTAPI.Models.TaskAssignmentProcess", b =>
+            {
+                b.HasOne("TODOLISTAPI.Models.User", null)
+                    .WithMany()
+                    .HasForeignKey("CreatedBy")
+                    .OnDelete(DeleteBehavior.NoAction)
+                    .IsRequired()
+                    .HasConstraintName("FK_TaskAssignmentProcesses_CreatedBy");
+
+                b.HasOne("TODOLISTAPI.Models.Task", "Task")
+                    .WithMany()
+                    .HasForeignKey("TaskId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired()
+                    .HasConstraintName("FK_TaskAssignmentProcesses_Task");
+
+                b.Navigation("Task");
+            });
+
+            modelBuilder.Entity("TODOLISTAPI.Models.TaskAssignmentRequest", b =>
+            {
+                b.HasOne("TODOLISTAPI.Models.User", null)
+                    .WithMany()
+                    .HasForeignKey("OfferedToUserId")
+                    .OnDelete(DeleteBehavior.NoAction)
+                    .IsRequired()
+                    .HasConstraintName("FK_TaskAssignmentRequests_User");
+
+                b.HasOne("TODOLISTAPI.Models.TaskAssignmentProcess", "Process")
+                    .WithMany("Requests")
+                    .HasForeignKey("ProcessId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired()
+                    .HasConstraintName("FK_TaskAssignmentRequests_Process");
+
+                b.Navigation("Process");
             });
 
             modelBuilder.Entity("TODOLISTAPI.Models.TaskAttachment", b =>
@@ -1758,6 +2036,11 @@ namespace TODOLISTAPI.Migrations
                 b.Navigation("TaskResponses");
             });
 
+            modelBuilder.Entity("TODOLISTAPI.Models.TaskAssignmentProcess", b =>
+            {
+                b.Navigation("Requests");
+            });
+
             modelBuilder.Entity("TODOLISTAPI.Models.TaskDemoTrip", b =>
             {
                 b.Navigation("Members");
@@ -1773,6 +2056,8 @@ namespace TODOLISTAPI.Migrations
                 b.Navigation("AttendanceRecords");
 
                 b.Navigation("CreatedAttendanceSessions");
+
+                b.Navigation("DeviceTokens");
 
                 b.Navigation("ForwardedTaskForwardedByNavigations");
 
@@ -1810,210 +2095,6 @@ namespace TODOLISTAPI.Migrations
 
                 b.Navigation("UserSetting");
             });
-            modelBuilder.Entity("TODOLISTAPI.Models.DevLocationOverride", b =>
-            {
-                b.Property<int>("UserId")
-                    .HasColumnType("int");
-
-                b.Property<string>("Label")
-                    .HasMaxLength(100)
-                    .HasColumnType("nvarchar(100)");
-
-                b.Property<decimal>("Latitude")
-                    .HasColumnType("decimal(9,6)");
-
-                b.Property<decimal>("Longitude")
-                    .HasColumnType("decimal(9,6)");
-
-                b.Property<DateTime>("UpdatedAt")
-                    .HasColumnType("datetime2");
-
-                b.HasKey("UserId")
-                    .HasName("PK_DevLocationOverrides");
-
-                b.ToTable("DevLocationOverrides", (string)null);
-            });
-
-            modelBuilder.Entity("TODOLISTAPI.Models.TaskAssignmentProcess", b =>
-            {
-                b.Property<int>("Id")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("int");
-
-                SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
-
-                b.Property<string>("CancelReason")
-                    .HasMaxLength(200)
-                    .HasColumnType("nvarchar(200)");
-
-                b.Property<DateTime?>("CompletedAt")
-                    .HasColumnType("datetime2");
-
-                b.Property<int>("CreatedBy")
-                    .HasColumnType("int");
-
-                b.Property<int?>("CurrentMemberUserId")
-                    .HasColumnType("int");
-
-                b.Property<int?>("CurrentRequestId")
-                    .HasColumnType("int");
-
-                b.Property<int>("GroupId")
-                    .HasColumnType("int");
-
-                b.Property<int>("OffersSent")
-                    .HasColumnType("int");
-
-                b.Property<string>("ProcessStatus")
-                    .IsRequired()
-                    .HasMaxLength(20)
-                    .IsUnicode(false)
-                    .HasColumnType("varchar(20)");
-
-                b.Property<int>("ResponseTimeoutMinutes")
-                    .HasColumnType("int");
-
-                b.Property<DateTime>("StartedAt")
-                    .HasColumnType("datetime2");
-
-                b.Property<int>("TaskId")
-                    .HasColumnType("int");
-
-                b.HasKey("Id")
-                    .HasName("PK_TaskAssignmentProcesses");
-
-                b.HasIndex("CreatedBy");
-
-                b.HasIndex("TaskId")
-                    .IsUnique()
-                    .HasDatabaseName("IX_TaskAssignmentProcesses_TaskId")
-                    .HasFilter("[ProcessStatus] = 'Pending'");
-
-                b.HasIndex("GroupId", "ProcessStatus")
-                    .HasDatabaseName("IX_TaskAssignmentProcesses_Group_Status");
-
-                b.ToTable("TaskAssignmentProcesses", (string)null);
-            });
-
-            modelBuilder.Entity("TODOLISTAPI.Models.TaskAssignmentRequest", b =>
-            {
-                b.Property<int>("Id")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("int");
-
-                SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
-
-                b.Property<double>("DistanceInMeters")
-                    .HasColumnType("float");
-
-                b.Property<int>("GroupId")
-                    .HasColumnType("int");
-
-                b.Property<bool>("IsSimulatedLocation")
-                    .HasColumnType("bit");
-
-                b.Property<DateTime>("OfferedAt")
-                    .HasColumnType("datetime2");
-
-                b.Property<int>("OfferedToUserId")
-                    .HasColumnType("int");
-
-                b.Property<int>("ProcessId")
-                    .HasColumnType("int");
-
-                b.Property<string>("RequestStatus")
-                    .IsRequired()
-                    .HasMaxLength(20)
-                    .IsUnicode(false)
-                    .HasColumnType("varchar(20)");
-
-                b.Property<DateTime?>("RespondedAt")
-                    .HasColumnType("datetime2");
-
-                b.Property<DateTime>("ResponseDeadline")
-                    .HasColumnType("datetime2");
-
-                b.Property<int>("SequenceNumber")
-                    .HasColumnType("int");
-
-                b.Property<int>("TaskId")
-                    .HasColumnType("int");
-
-                b.HasKey("Id")
-                    .HasName("PK_TaskAssignmentRequests");
-
-                b.HasIndex("ProcessId")
-                    .IsUnique()
-                    .HasDatabaseName("UX_TaskAssignmentRequests_ActivePerProcess")
-                    .HasFilter("[RequestStatus] = 'Pending'");
-
-                b.HasIndex("TaskId")
-                    .HasDatabaseName("IX_TaskAssignmentRequests_TaskId");
-
-                b.HasIndex("OfferedToUserId", "RequestStatus")
-                    .HasDatabaseName("IX_TaskAssignmentRequests_Recipient_Status");
-
-                b.HasIndex("ProcessId", "SequenceNumber")
-                    .HasDatabaseName("IX_TaskAssignmentRequests_Process_Seq");
-
-                b.ToTable("TaskAssignmentRequests", (string)null);
-            });
-
-            modelBuilder.Entity("TODOLISTAPI.Models.DevLocationOverride", b =>
-            {
-                b.HasOne("TODOLISTAPI.Models.User", "User")
-                    .WithMany()
-                    .HasForeignKey("UserId")
-                    .OnDelete(DeleteBehavior.NoAction)
-                    .IsRequired()
-                    .HasConstraintName("FK_DevLocationOverrides_User");
-
-                b.Navigation("User");
-            });
-
-            modelBuilder.Entity("TODOLISTAPI.Models.TaskAssignmentProcess", b =>
-            {
-                b.HasOne("TODOLISTAPI.Models.User", null)
-                    .WithMany()
-                    .HasForeignKey("CreatedBy")
-                    .OnDelete(DeleteBehavior.NoAction)
-                    .IsRequired()
-                    .HasConstraintName("FK_TaskAssignmentProcesses_CreatedBy");
-
-                b.HasOne("TODOLISTAPI.Models.Task", "Task")
-                    .WithMany()
-                    .HasForeignKey("TaskId")
-                    .OnDelete(DeleteBehavior.Cascade)
-                    .IsRequired()
-                    .HasConstraintName("FK_TaskAssignmentProcesses_Task");
-
-                b.Navigation("Task");
-            });
-
-            modelBuilder.Entity("TODOLISTAPI.Models.TaskAssignmentRequest", b =>
-            {
-                b.HasOne("TODOLISTAPI.Models.User", null)
-                    .WithMany()
-                    .HasForeignKey("OfferedToUserId")
-                    .OnDelete(DeleteBehavior.NoAction)
-                    .IsRequired()
-                    .HasConstraintName("FK_TaskAssignmentRequests_User");
-
-                b.HasOne("TODOLISTAPI.Models.TaskAssignmentProcess", "Process")
-                    .WithMany("Requests")
-                    .HasForeignKey("ProcessId")
-                    .OnDelete(DeleteBehavior.Cascade)
-                    .IsRequired()
-                    .HasConstraintName("FK_TaskAssignmentRequests_Process");
-
-                b.Navigation("Process");
-            });
-
-            modelBuilder.Entity("TODOLISTAPI.Models.TaskAssignmentProcess", b =>
-            {
-                b.Navigation("Requests");
-            });
-
 #pragma warning restore 612, 618
         }
     }

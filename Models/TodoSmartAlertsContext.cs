@@ -77,6 +77,10 @@ public partial class TodoSmartAlertsContext : DbContext
     // Never replaces real GPS; only read while GpsSimulation:Enabled.
     public virtual DbSet<DevLocationOverride> DevLocationOverrides { get; set; }
 
+    // Firebase Cloud Messaging device tokens (one row per user+device).
+    // See Models/DeviceToken.cs and Services/Push/PushNotificationService.cs.
+    public virtual DbSet<DeviceToken> DeviceTokens { get; set; }
+
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
     {
         if (optionsBuilder.IsConfigured)
@@ -1021,6 +1025,51 @@ public partial class TodoSmartAlertsContext : DbContext
                 .HasForeignKey(d => d.UserId)
                 .OnDelete(DeleteBehavior.NoAction)
                 .HasConstraintName("FK_DevLocationOverrides_User");
+        });
+        modelBuilder.Entity<DeviceToken>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("PK_DeviceTokens");
+
+            entity.ToTable("DeviceTokens");
+
+            entity.Property(e => e.Token)
+                .HasMaxLength(255)
+                .IsUnicode(false)
+                .IsRequired();
+
+            entity.Property(e => e.Platform)
+                .HasMaxLength(20)
+                .IsUnicode(false)
+                .IsRequired();
+
+            entity.Property(e => e.DeviceId).HasMaxLength(128);
+
+            entity.Property(e => e.AppVersion).HasMaxLength(64);
+
+            entity.Property(e => e.LastError).HasMaxLength(300);
+
+            entity.Property(e => e.CreatedAtUtc).HasColumnType("datetime2");
+            entity.Property(e => e.UpdatedAtUtc).HasColumnType("datetime2");
+            entity.Property(e => e.LastSeenAtUtc).HasColumnType("datetime2");
+
+            entity.Property(e => e.IsActive).HasDefaultValue(true);
+            entity.Property(e => e.FailureCount).HasDefaultValue(0);
+
+            // One row per app install: FCM tokens are globally unique.
+            // Also the lookup key for every delivery, so it must be indexed.
+            entity.HasIndex(e => e.Token)
+                .IsUnique()
+                .HasDatabaseName("UX_DeviceTokens_Token");
+
+            // Hot path: "all active devices for this user".
+            entity.HasIndex(e => new { e.UserId, e.IsActive })
+                .HasDatabaseName("IX_DeviceTokens_UserId_IsActive");
+
+            entity.HasOne(d => d.User)
+                .WithMany(p => p.DeviceTokens)
+                .HasForeignKey(d => d.UserId)
+                .OnDelete(DeleteBehavior.Cascade)
+                .HasConstraintName("FK_DeviceTokens_Users");
         });
 
         OnModelCreatingPartial(modelBuilder);

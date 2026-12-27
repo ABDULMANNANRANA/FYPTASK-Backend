@@ -1491,3 +1491,320 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_TaskComments_UserId' A
 
     SELECT * FROM Notifications WHERE UserId = 1
     select * from Users
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+    -- ============================================================================
+-- FEATURE 8 — NEAREST MEMBER TASK ASSIGNMENT WITH SEQUENTIAL ACCEPTANCE
+-- Complete SQL Server script (schema + verification + demo/monitoring queries)
+-- ============================================================================
+-- Database: TODO LIST FYPTASKS (same DB your API connection string uses)
+--
+-- IMPORTANT — READ FIRST:
+--   If you already ran `dotnet ef database update` (you did — the PMC log
+--   showed "Applying migration '20261224192524_AddTaskAssignmentRequests' ...
+--   Done."), the three tables ALREADY EXIST and Section 1 will skip them
+--   (every CREATE is guarded with IF NOT EXISTS). The script is SAFE to run
+--   either way — it never drops or alters existing data.
+--
+--   Section 1 = schema (identical to the EF migration, index-for-index)
+--   Section 2 = verify the schema matches what the engine expects
+--   Section 3 = demo / monitoring queries (great for the viva + debugging)
+--   Section 4 = reset helpers (clean slate between test rounds)
+--   Section 5 = full uninstall (only if ever needed)
+--
+-- NOTE ON TIME: the backend stores LOCAL time (DateTime.Now convention used
+--   across this app), so ResponseDeadline/StartedAt are LOCAL datetime2.
+--   The freshness rule compares Users.LastLocationUpdatedAt against
+--   TaskAssignment:LocationMaxAgeMinutes (default 5 min) from appsettings.
+-- ============================================================================
+
+USE [TODO LIST FYPTASKS];   -- <<< change to your database name if different
+GO;
+
+-- ============================================================================
+-- SECTION 1 — SCHEMA (idempotent: creates only what is missing)
+-- ============================================================================
+
+-- ----------------------------------------------------------------------------
+-- 1.1 TaskAssignmentProcesses — ONE per task while the sequential offer
+--     queue is running. Statuses: Pending / Assigned / Exhausted / Cancelled.
+--     The UNIQUE filtered index on TaskId (WHERE ProcessStatus='Pending') is
+--     the database-level guarantee that a task can never have two active
+--     assignment processes at the same time (no duplicate offers, ever).
+-- ----------------------------------------------------------------------------
+IF OBJECT_ID(N'dbo.TaskAssignmentProcesses', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.TaskAssignmentProcesses (
+        Id                     INT IDENTITY(1,1) NOT NULL,
+        TaskId                 INT               NOT NULL,
+        GroupId                INT               NOT NULL,
+        CreatedBy              INT               NOT NULL,
+        ProcessStatus          VARCHAR(20)       NOT NULL,  -- Pending|Assigned|Exhausted|Cancelled
+        CurrentMemberUserId    INT               NULL,      -- who holds the current offer
+        CurrentRequestId       INT               NULL,      -- the current offer row
+        ResponseTimeoutMinutes INT               NOT NULL,  -- per-process snapshot of the config
+        OffersSent             INT               NOT NULL,  -- how many members have been offered
+        StartedAt              DATETIME2         NOT NULL,
+        CompletedAt            DATETIME2         NULL,
+        CancelReason           NVARCHAR(200)     NULL,
+        CONSTRAINT PK_TaskAssignmentProcesses PRIMARY KEY (Id),
+        CONSTRAINT FK_TaskAssignmentProcesses_Task
+            FOREIGN KEY (TaskId) REFERENCES dbo.Tasks (Id) ON DELETE CASCADE,
+        CONSTRAINT FK_TaskAssignmentProcesses_CreatedBy
+            FOREIGN KEY (CreatedBy) REFERENCES dbo.Users (Id)  -- NoAction: keep history if user deleted
+    );
+
+    CREATE INDEX IX_TaskAssignmentProcesses_CreatedBy
+        ON dbo.TaskAssignmentProcesses (CreatedBy);
+
+    CREATE INDEX IX_TaskAssignmentProcesses_Group_Status
+        ON dbo.TaskAssignmentProcesses (GroupId, ProcessStatus);
+
+    -- THE concurrency gate: one live process per task.
+    CREATE UNIQUE INDEX IX_TaskAssignmentProcesses_TaskId
+        ON dbo.TaskAssignmentProcesses (TaskId)
+        WHERE [ProcessStatus] = 'Pending';
+
+    PRINT 'Created TaskAssignmentProcesses.';
+END
+GO
+
+-- ----------------------------------------------------------------------------
+-- 1.2 TaskAssignmentRequests — the offer history (one row per member offered).
+--     Statuses: Pending / Accepted / Declined / TimedOut / Cancelled.
+--     The UNIQUE filtered index on ProcessId (WHERE RequestStatus='Pending')
+--     is THE privacy/sequential guarantee: SQL Server itself rejects a second
+--     pending offer per process — two members can never hold an offer
+--     simultaneously, even under a race.
+-- ----------------------------------------------------------------------------
+IF OBJECT_ID(N'dbo.TaskAssignmentRequests', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.TaskAssignmentRequests (
+        Id                  INT IDENTITY(1,1) NOT NULL,
+        ProcessId           INT               NOT NULL,
+        TaskId              INT               NOT NULL,   -- denormalised for fast "my offers" lookups
+        GroupId             INT               NOT NULL,
+        OfferedToUserId     INT               NOT NULL,   -- the ONE recipient (privacy by row)
+        DistanceInMeters    FLOAT             NOT NULL,   -- real Haversine distance at offer time
+        IsSimulatedLocation BIT               NOT NULL,   -- test-data transparency flag (dev GPS sim)
+        SequenceNumber      INT               NOT NULL,   -- 1 = nearest, 2 = next nearest, ...
+        RequestStatus       VARCHAR(20)       NOT NULL,
+        OfferedAt           DATETIME2         NOT NULL,
+        ResponseDeadline    DATETIME2         NOT NULL,   -- persisted deadline: survives backend restarts
+        RespondedAt         DATETIME2         NULL,
+        CONSTRAINT PK_TaskAssignmentRequests PRIMARY KEY (Id),
+        CONSTRAINT FK_TaskAssignmentRequests_Process
+            FOREIGN KEY (ProcessId) REFERENCES dbo.TaskAssignmentProcesses (Id) ON DELETE CASCADE,
+        CONSTRAINT FK_TaskAssignmentRequests_User
+            FOREIGN KEY (OfferedToUserId) REFERENCES dbo.Users (Id)  -- NoAction: keep history if user deleted
+    );
+
+    CREATE INDEX IX_TaskAssignmentRequests_Process_Seq
+        ON dbo.TaskAssignmentRequests (ProcessId, SequenceNumber);
+
+    CREATE INDEX IX_TaskAssignmentRequests_Recipient_Status
+        ON dbo.TaskAssignmentRequests (OfferedToUserId, RequestStatus);
+
+    CREATE INDEX IX_TaskAssignmentRequests_TaskId
+        ON dbo.TaskAssignmentRequests (TaskId);
+
+    -- THE sequential-offer gate: only ONE pending offer per process.
+    CREATE UNIQUE INDEX UX_TaskAssignmentRequests_ActivePerProcess
+        ON dbo.TaskAssignmentRequests (ProcessId)
+        WHERE [RequestStatus] = 'Pending';
+
+    PRINT 'Created TaskAssignmentRequests.';
+END
+GO
+
+-- ----------------------------------------------------------------------------
+-- 1.3 DevLocationOverrides — DEVELOPMENT-ONLY simulated GPS (one row per
+--     test account). Never touches Users.Last* (real GPS). Ignored entirely
+--     when GpsSimulation:Enabled=false (production) — the engine simply never
+--     reads it. Refreshed by the simulator screen / auto-fill endpoint.
+-- ----------------------------------------------------------------------------
+IF OBJECT_ID(N'dbo.DevLocationOverrides', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.DevLocationOverrides (
+        UserId    INT           NOT NULL,   -- PK = the test account (1:1 with Users)
+        Latitude  DECIMAL(9,6)  NOT NULL,
+        Longitude DECIMAL(9,6)  NOT NULL,
+        Label     NVARCHAR(100) NULL,       -- e.g. 'auto-fill' or a place name
+        UpdatedAt DATETIME2     NOT NULL,
+        CONSTRAINT PK_DevLocationOverrides PRIMARY KEY (UserId),
+        CONSTRAINT FK_DevLocationOverrides_User
+            FOREIGN KEY (UserId) REFERENCES dbo.Users (Id)
+    );
+
+    PRINT 'Created DevLocationOverrides.';
+END
+GO
+
+-- ============================================================================
+-- SECTION 2 — VERIFY THE SCHEMA (run after Section 1; expect 3 tables)
+-- ============================================================================
+
+SELECT  t.name AS TableName,
+        c.column_id AS Col,
+        c.name AS ColumnName,
+        ty.name AS DataType,
+        c.max_length,
+        c.is_nullable
+FROM sys.tables t
+JOIN sys.columns c ON c.object_id = t.object_id
+JOIN sys.types ty ON ty.user_type_id = c.user_type_id
+WHERE t.name IN ('TaskAssignmentProcesses', 'TaskAssignmentRequests', 'DevLocationOverrides')
+ORDER BY t.name, c.column_id;
+
+SELECT  i.name AS IndexName, t.name AS TableName, i.is_unique, i.has_filter, i.filter_definition
+FROM sys.indexes i
+JOIN sys.tables t ON t.object_id = i.object_id
+WHERE i.name IN ('IX_TaskAssignmentProcesses_TaskId',
+                 'UX_TaskAssignmentRequests_ActivePerProcess')
+ORDER BY i.name;
+-- Expect BOTH rows: is_unique = 1
+--   IX_TaskAssignmentProcesses_TaskId      filter [ProcessStatus] = 'Pending'
+--   UX_TaskAssignmentRequests_ActivePerProcess  filter [RequestStatus] = 'Pending'
+GO
+
+-- ============================================================================
+-- SECTION 3 — DEMO / MONITORING QUERIES (safe SELECTs; run anytime)
+-- ============================================================================
+
+-- 3.1 All assignment processes for the group, newest first (the big picture)
+SELECT  p.Id            AS ProcessId,
+        t.Title         AS Task,
+        g.Name          AS [Group],
+        u.FirstName + ' ' + u.LastName AS StartedBy,
+        p.ProcessStatus,
+        p.OffersSent,
+        p.ResponseTimeoutMinutes,
+        p.StartedAt,
+        p.CompletedAt,
+        p.CancelReason
+FROM dbo.TaskAssignmentProcesses p
+JOIN dbo.Tasks      t ON t.Id = p.TaskId
+JOIN dbo.GroupsUser g ON g.Id = p.GroupId
+JOIN dbo.Users      u ON u.Id = p.CreatedBy
+ORDER BY p.StartedAt DESC;
+
+-- 3.2 WHO holds the live offer right now? (the ONLY member who can see it)
+SELECT  r.Id                    AS RequestId,
+        t.Title                 AS Task,
+        ru.FirstName + ' ' + ru.LastName AS CurrentRecipient,
+        r.SequenceNumber        AS OfferNo,
+        CAST(r.DistanceInMeters AS INT) AS DistanceMeters,
+        r.IsSimulatedLocation   AS Simulated,
+        r.OfferedAt,
+        r.ResponseDeadline,
+        DATEDIFF(SECOND, SYSDATETIME(), r.ResponseDeadline) AS SecondsLeft
+FROM dbo.TaskAssignmentRequests r
+JOIN dbo.TaskAssignmentProcesses p ON p.Id = r.ProcessId
+JOIN dbo.Tasks      t  ON t.Id  = r.TaskId
+JOIN dbo.Users      ru ON ru.Id = r.OfferedToUserId
+WHERE r.RequestStatus = 'Pending' AND p.ProcessStatus = 'Pending'
+ORDER BY r.OfferedAt DESC;
+
+-- 3.3 Full offer history for one task — the exact story the creator's
+--     status card shows (set @TaskId to a real task id)
+DECLARE @TaskId INT = (SELECT TOP (1) Id FROM dbo.Tasks ORDER BY Id DESC);
+
+SELECT  r.SequenceNumber,
+        ru.FirstName + ' ' + ru.LastName AS OfferedTo,
+        r.RequestStatus,
+        CAST(r.DistanceInMeters AS INT) AS DistanceMeters,
+        r.IsSimulatedLocation AS Simulated,
+        r.OfferedAt,
+        r.ResponseDeadline,
+        r.RespondedAt,
+        DATEDIFF(SECOND, r.OfferedAt, ISNULL(r.RespondedAt, SYSDATETIME())) AS SecondsToRespond
+FROM dbo.TaskAssignmentRequests r
+JOIN dbo.Users ru ON ru.Id = r.OfferedToUserId
+WHERE r.TaskId = @TaskId
+ORDER BY r.SequenceNumber;
+
+-- 3.4 PRIVACY AUDIT — prove "only the current recipient holds a notification".
+--     Every row returned here must correspond 1:1 with query 3.2. If the
+--     shared activity feed ever leaked, this would show extra rows.
+SELECT  n.Id, n.UserId, u.FirstName + ' ' + u.LastName AS Holder,
+        n.Type, n.TaskId, n.SentAt
+FROM dbo.Notifications n
+JOIN dbo.Users u ON u.Id = n.UserId
+WHERE n.Type IN ('TaskAssignmentOffer', 'TaskAssignmentExhausted')
+ORDER BY n.SentAt DESC;
+
+-- 3.5 How the engine sees each member's location freshness
+--     (override wins; real GPS must be within @MaxAge minutes)
+DECLARE @MaxAge INT = 5;   -- TaskAssignment:LocationMaxAgeMinutes from appsettings
+
+SELECT  u.Id, u.FirstName + ' ' + u.LastName AS Member,
+        CASE WHEN o.UserId IS NOT NULL THEN 'SIMULATED'
+             WHEN u.LastLatitude IS NULL THEN 'NO GPS'
+             WHEN DATEDIFF(MINUTE, u.LastLocationUpdatedAt, SYSDATETIME()) > @MaxAge
+                  THEN 'STALE (excluded)'
+             ELSE 'FRESH REAL GPS' END          AS EngineView,
+        COALESCE(o.Latitude,  u.LastLatitude)  AS LatUsed,
+        COALESCE(o.Longitude, u.LastLongitude) AS LngUsed,
+        u.LastLocationUpdatedAt
+FROM dbo.Users u
+LEFT JOIN dbo.DevLocationOverrides o ON o.UserId = u.Id
+WHERE u.IsActive = 1
+ORDER BY EngineView, Member;
+
+-- 3.6 Simulated test data currently planted (dev only)
+SELECT  o.UserId, u.FirstName + ' ' + u.LastName AS TestAccount,
+        o.Latitude, o.Longitude, o.Label, o.UpdatedAt
+FROM dbo.DevLocationOverrides o
+JOIN dbo.Users u ON u.Id = o.UserId
+ORDER BY o.UpdatedAt DESC;
+
+GO
+
+-- ============================================================================
+-- SECTION 4 — RESET HELPERS (clean slate between demo/test rounds)
+-- ============================================================================
+
+-- 4.1 Wipe all assignment runs but keep tasks (requests cascade automatically)
+-- EXEC the block below to clear history:
+/*
+BEGIN TRY
+    DELETE FROM dbo.TaskAssignmentRequests;   -- offer history
+    DELETE FROM dbo.TaskAssignmentProcesses;  -- process rows
+    PRINT 'Assignment history cleared.';
+END TRY
+BEGIN CATCH
+    PRINT 'Could not clear: ' + ERROR_MESSAGE();
+END CATCH;
+*/
+
+-- 4.2 Remove ALL simulated GPS (everyone falls back to real GPS immediately)
+-- DELETE FROM dbo.DevLocationOverrides;
+
+-- 4.3 Remove offer/exhausted alerts if a test left any behind (privacy sweep)
+-- DELETE FROM dbo.Notifications WHERE Type IN ('TaskAssignmentOffer', 'TaskAssignmentExhausted');
+
+GO
+
+-- ============================================================================
+-- SECTION 5 — FULL UNINSTALL (mirror of the EF migration Down(); ONLY if you
+-- ever need to remove the feature schema completely. Data is lost.)
+-- ============================================================================
+/*
+DROP TABLE IF EXISTS dbo.DevLocationOverrides;
+DROP TABLE IF EXISTS dbo.TaskAssignmentRequests;
+DROP TABLE IF EXISTS dbo.TaskAssignmentProcesses;
+*/
+GO

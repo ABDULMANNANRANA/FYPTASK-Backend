@@ -67,6 +67,10 @@ public partial class User
     public virtual ICollection<AttendanceRecord> ResolvedAttendanceRecords { get; set; } = new List<AttendanceRecord>();
 
 
+    // Firebase Cloud Messaging tokens (one per device). See Models/DeviceToken.cs.
+    public virtual ICollection<DeviceToken> DeviceTokens { get; set; } = new List<DeviceToken>();
+
+
     public virtual UserLocation? UserLocation { get; set; }
 
     public virtual UserSetting? UserSetting { get; set; }
