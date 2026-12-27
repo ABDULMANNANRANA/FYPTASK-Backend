@@ -1790,6 +1790,17 @@ namespace TODOLISTAPI.Controllers
                         message = "This task is no longer available."
                     });
 
+                // Feature 8 (spec §12.16): while a nearest-member assignment
+                // process is active, picking would bypass the sequential
+                // offer queue. The task goes to whoever ACCEPTS the offer.
+                bool assignmentInProgress = await _context.TaskAssignmentProcesses
+                    .AnyAsync(p => p.TaskId == task.Id && p.ProcessStatus == "Pending");
+                if (assignmentInProgress)
+                    return Conflict(new
+                    {
+                        message = "Nearest-member assignment is in progress for this task. Wait for its outcome, or ask the task creator to cancel it."
+                    });
+
                 var member = await _context.GroupMembers
                     .FirstOrDefaultAsync(m =>
                         m.GroupId == task.GroupId.Value &&
@@ -2818,6 +2829,13 @@ namespace TODOLISTAPI.Controllers
                         on n.SenderId equals s.Id into senderJoin
                     from s in senderJoin.DefaultIfEmpty()
                     where n.TaskId != null && taskIds.Contains(n.TaskId.Value) // TaskId nullable since group attendance (attendance notifications have no task)
+                                                                               // Feature 8 privacy (spec §4): offer alerts belong to
+                                                                               // the ONE current recipient (their own notifications
+                                                                               // list and the dashboard banner); the shared group
+                                                                               // activity feed must never expose them. The exhausted
+                                                                               // alert is for the creator/admin status card only.
+                          && n.Type != TODOLISTAPI.Services.TaskAssignmentService.NotificationOfferType
+                          && n.Type != TODOLISTAPI.Services.TaskAssignmentService.NotificationExhaustedType
                     orderby n.SentAt descending
                     select new
                     {
@@ -2847,6 +2865,24 @@ namespace TODOLISTAPI.Controllers
                     .Select(g => g.First())
                     .OrderByDescending(a => a.sentAt)
                     .Take(15)
+                    // Shared-feed wording: "You created the task ..." rows were
+                    // written for their original recipient; every group member
+                    // reads this feed, so the creator row is rendered in third
+                    // person (the row already carries the creator's name).
+                    .Select(a => new
+                    {
+                        a.id,
+                        a.taskId,
+                        a.taskTitle,
+                        a.type,
+                        message = a.type == "TaskCreated" && !string.IsNullOrWhiteSpace(a.senderName)
+                            ? $"{a.senderName} created the task \"{a.taskTitle}\"."
+                            : a.message,
+                        a.senderId,
+                        a.senderName,
+                        a.isRead,
+                        a.sentAt
+                    })
                     .ToList();
 
                 var taskResult = tasks.Select(t => new

@@ -66,6 +66,17 @@ public partial class TodoSmartAlertsContext : DbContext
 
     public virtual DbSet<UserSetting> UserSettings { get; set; }
 
+    // Nearest-member assignment (Feature 8) — sequential offer queue
+    // for group tasks. See Models/TaskAssignmentProcess.cs /
+    // TaskAssignmentRequest.cs and Services/TaskAssignmentService.cs.
+    public virtual DbSet<TaskAssignmentProcess> TaskAssignmentProcesses { get; set; }
+
+    public virtual DbSet<TaskAssignmentRequest> TaskAssignmentRequests { get; set; }
+
+    // Development-only GPS simulation overrides (Feature 8 test aid).
+    // Never replaces real GPS; only read while GpsSimulation:Enabled.
+    public virtual DbSet<DevLocationOverride> DevLocationOverrides { get; set; }
+
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
     {
         if (optionsBuilder.IsConfigured)
@@ -891,6 +902,125 @@ public partial class TodoSmartAlertsContext : DbContext
                 .HasForeignKey(d => d.ResolvedBy)
                 .OnDelete(DeleteBehavior.NoAction)
                 .HasConstraintName("FK_AttendanceRecords_ResolvedBy");
+        });
+
+        // ============================================================
+        // NEAREST-MEMBER TASK ASSIGNMENT (Feature 8)
+        // ============================================================
+        modelBuilder.Entity<TaskAssignmentProcess>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("PK_TaskAssignmentProcesses");
+
+            entity.ToTable("TaskAssignmentProcesses");
+
+            entity.Property(e => e.ProcessStatus)
+                .IsRequired()
+                .HasMaxLength(20)
+                .IsUnicode(false);
+
+            entity.Property(e => e.CancelReason)
+                .HasMaxLength(200);
+
+            entity.Property(e => e.StartedAt).HasColumnType("datetime2");
+            entity.Property(e => e.CompletedAt).HasColumnType("datetime2");
+
+            // HARD RULE: at most ONE active (Pending) process per task —
+            // enforced by the database, not only by the service. The
+            // filtered predicate avoids N'..' so SQLite test harnesses
+            // can build the same schema.
+            entity.HasIndex(e => e.TaskId)
+                .IsUnique()
+                .HasFilter("[ProcessStatus] = 'Pending'")
+                .HasDatabaseName("UX_TaskAssignmentProcesses_ActiveTask");
+
+            entity.HasIndex(e => e.TaskId)
+                .HasDatabaseName("IX_TaskAssignmentProcesses_TaskId");
+
+            entity.HasIndex(e => new { e.GroupId, e.ProcessStatus })
+                .HasDatabaseName("IX_TaskAssignmentProcesses_Group_Status");
+
+            entity.HasOne(d => d.Task)
+                .WithMany()
+                .HasForeignKey(d => d.TaskId)
+                .OnDelete(DeleteBehavior.Cascade)
+                .HasConstraintName("FK_TaskAssignmentProcesses_Task");
+
+            entity.HasOne<User>()
+                .WithMany()
+                .HasForeignKey(d => d.CreatedBy)
+                .OnDelete(DeleteBehavior.NoAction)
+                .HasConstraintName("FK_TaskAssignmentProcesses_CreatedBy");
+        });
+
+        modelBuilder.Entity<TaskAssignmentRequest>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("PK_TaskAssignmentRequests");
+
+            entity.ToTable("TaskAssignmentRequests");
+
+            entity.Property(e => e.RequestStatus)
+                .IsRequired()
+                .HasMaxLength(20)
+                .IsUnicode(false);
+
+            entity.Property(e => e.DistanceInMeters)
+                .HasColumnType("float");
+
+            entity.Property(e => e.OfferedAt).HasColumnType("datetime2");
+            entity.Property(e => e.ResponseDeadline).HasColumnType("datetime2");
+            entity.Property(e => e.RespondedAt).HasColumnType("datetime2");
+
+            // At most ONE pending offer per process (one recipient at a time).
+            entity.HasIndex(e => e.ProcessId)
+                .IsUnique()
+                .HasFilter("[RequestStatus] = 'Pending'")
+                .HasDatabaseName("UX_TaskAssignmentRequests_ActivePerProcess");
+
+            entity.HasIndex(e => new { e.ProcessId, e.SequenceNumber })
+                .HasDatabaseName("IX_TaskAssignmentRequests_Process_Seq");
+
+            entity.HasIndex(e => new { e.OfferedToUserId, e.RequestStatus })
+                .HasDatabaseName("IX_TaskAssignmentRequests_Recipient_Status");
+
+            entity.HasIndex(e => e.TaskId)
+                .HasDatabaseName("IX_TaskAssignmentRequests_TaskId");
+
+            entity.HasOne(d => d.Process)
+                .WithMany(p => p.Requests)
+                .HasForeignKey(d => d.ProcessId)
+                .OnDelete(DeleteBehavior.Cascade)
+                .HasConstraintName("FK_TaskAssignmentRequests_Process");
+
+            entity.HasOne<User>()
+                .WithMany()
+                .HasForeignKey(d => d.OfferedToUserId)
+                .OnDelete(DeleteBehavior.NoAction)
+                .HasConstraintName("FK_TaskAssignmentRequests_User");
+        });
+
+        modelBuilder.Entity<DevLocationOverride>(entity =>
+        {
+            entity.HasKey(e => e.UserId).HasName("PK_DevLocationOverrides");
+
+            entity.ToTable("DevLocationOverrides");
+
+            entity.Property(e => e.Latitude)
+                .HasColumnType("decimal(9,6)");
+
+            entity.Property(e => e.Longitude)
+                .HasColumnType("decimal(9,6)");
+
+            entity.Property(e => e.Label)
+                .HasMaxLength(100);
+
+            entity.Property(e => e.UpdatedAt)
+                .HasColumnType("datetime2");
+
+            entity.HasOne(d => d.User)
+                .WithMany()
+                .HasForeignKey(d => d.UserId)
+                .OnDelete(DeleteBehavior.NoAction)
+                .HasConstraintName("FK_DevLocationOverrides_User");
         });
 
         OnModelCreatingPartial(modelBuilder);

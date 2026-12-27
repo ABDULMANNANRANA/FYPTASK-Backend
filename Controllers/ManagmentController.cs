@@ -40,10 +40,17 @@ namespace TODOLISTAPI.Controllers
     {
         private readonly TodoSmartAlertsContext _context;
 
-        public ManagmentController(TodoSmartAlertsContext context)
+        public ManagmentController(TodoSmartAlertsContext context, TaskAssignmentService taskAssignment)
         {
             _context = context;
+            _taskAssignment = taskAssignment;
         }
+
+        // Nearest-member assignment engine (Feature 8). Used to start the
+        // sequential offer queue when a task is created with the
+        // "assign to nearest member" method, and to cancel an in-flight
+        // process when a task is edited (destination/manual assignee).
+        private readonly TaskAssignmentService _taskAssignment;
 
         // Max members per group, including the creator.
         private const int MaxGroupMembers = 10;
@@ -1261,6 +1268,73 @@ namespace TODOLISTAPI.Controllers
                     }
                 }
 
+                // -------------------- assignment method (Feature 8) ----------
+                // "manual" (default, existing behaviour) or "nearest" — the new
+                // sequential nearest-member offer flow. Absent/null field means
+                // every existing client keeps working unchanged.
+                var assignmentMethod = string.IsNullOrWhiteSpace(model.AssignmentMethod)
+                    ? "manual"
+                    : model.AssignmentMethod.Trim().ToLowerInvariant();
+
+                if (assignmentMethod is not ("manual" or "nearest"))
+                {
+                    return BadRequest(new
+                    {
+                        success = false,
+                        message = "AssignmentMethod must be 'manual' or 'nearest'."
+                    });
+                }
+
+                var isNearestAssignment = assignmentMethod == "nearest";
+
+                if (isNearestAssignment)
+                {
+                    if (!model.GroupId.HasValue)
+                    {
+                        return BadRequest(new
+                        {
+                            success = false,
+                            message = "Nearest-member assignment is only available for group tasks."
+                        });
+                    }
+
+                    if (!model.Latitude.HasValue || !model.Longitude.HasValue)
+                    {
+                        return BadRequest(new
+                        {
+                            success = false,
+                            message = "A destination location is required for nearest-member assignment."
+                        });
+                    }
+
+                    if (model.AssignedTo.HasValue)
+                    {
+                        return BadRequest(new
+                        {
+                            success = false,
+                            message = "Choose either nearest-member assignment or a manual assignee, not both."
+                        });
+                    }
+
+                    if (model.IsGroupArrival)
+                    {
+                        return BadRequest(new
+                        {
+                            success = false,
+                            message = "Arrival tasks already use the group arrival system."
+                        });
+                    }
+
+                    if (isRecurring)
+                    {
+                        return BadRequest(new
+                        {
+                            success = false,
+                            message = "Recurring tasks cannot use nearest-member assignment. Create the task without a recurrence rule."
+                        });
+                    }
+                }
+
                 if (!TryGetCurrentUserId(out int loggedInUserId))
                 {
                     return Unauthorized(new
@@ -1487,6 +1561,21 @@ namespace TODOLISTAPI.Controllers
                     await _context.SaveChangesAsync();
                 }
 
+                // -------------------- nearest-member assignment start ----
+                // Feature 8 (spec §11.A): after the task is saved, the
+                // sequential offer starts immediately — the first private
+                // request + notification go to the nearest eligible member.
+                // Runs inside the same transaction: if anything fails, the
+                // task creation rolls back too. When no member has a fresh
+                // GPS location the task is still created (unassigned) and
+                // the response explains why nothing was offered.
+                TaskAssignmentService.AssignmentStartResult? assignmentResult = null;
+                if (isNearestAssignment)
+                {
+                    assignmentResult = await _taskAssignment.StartForNewTaskAsync(
+                        _context, task, loggedInUserId, model.ResponseTimeoutMinutes);
+                }
+
                 var creator = await _context.Users.AsNoTracking()
                     .FirstOrDefaultAsync(u => u.Id == loggedInUserId);
 
@@ -1494,8 +1583,13 @@ namespace TODOLISTAPI.Controllers
                     ? "A contact"
                     : $"{creator.FirstName} {creator.LastName}".Trim();
 
-                if (task.GroupId != null)
+                if (task.GroupId != null && !isNearestAssignment)
                 {
+                    // Feature 8 (spec §1/§4): a nearest-assignment task is
+                    // NEVER broadcast — the "TaskCreated" group-wide
+                    // notification is skipped so only the one selected
+                    // member learns about the task, via their private
+                    // assignment offer.
                     var groupName = await _context.GroupsUsers
                         .Where(g => g.Id == task.GroupId.Value)
                         .Select(g => g.Name)
@@ -1604,6 +1698,24 @@ namespace TODOLISTAPI.Controllers
                             description = TaskRecurrenceService.Describe(
                                 series.RecurrenceType, series.DaysOfWeek, series.DayOfMonth),
                             groupId = series.GroupId
+                        },
+
+                        // Nearest-member assignment outcome (Feature 8);
+                        // null for every task that did not ask for it.
+                        assignment = assignmentResult == null ? null : new
+                        {
+                            started = assignmentResult.Started,
+                            message = assignmentResult.Message,
+                            processId = assignmentResult.Process?.Id,
+                            requestId = assignmentResult.CurrentRequest?.Id,
+                            currentRecipient = assignmentResult.CurrentRequest == null ? null : new
+                            {
+                                userId = assignmentResult.CurrentRequest.OfferedToUserId,
+                                name = assignmentResult.CurrentRecipient?.Name,
+                                distanceInMeters = assignmentResult.CurrentRequest.DistanceInMeters,
+                                isSimulatedLocation = assignmentResult.CurrentRequest.IsSimulatedLocation,
+                                responseDeadline = assignmentResult.CurrentRequest.ResponseDeadline
+                            }
                         }
                     }
                 });
@@ -1739,6 +1851,15 @@ namespace TODOLISTAPI.Controllers
                         message = "Task not found or access denied."
                     });
                 }
+
+                // Feature 8 (spec §12.16/§12.20): remember what the task
+                // looked like before this edit. If the destination moved or
+                // someone was assigned manually, an in-progress nearest-
+                // member assignment must be cancelled after the save — the
+                // offers were computed against the OLD place/assignment.
+                decimal? originalLatitude = task.Latitude;
+                decimal? originalLongitude = task.Longitude;
+                int? originalAssignedTo = task.AssignedTo;
 
                 task.Title = request.Title.Trim();
                 task.Description = request.Description.Trim();
@@ -1946,6 +2067,24 @@ namespace TODOLISTAPI.Controllers
                 }
 
                 await _context.SaveChangesAsync();
+
+                // Feature 8: an active nearest-member assignment becomes
+                // invalid the moment the destination changes (offers carry
+                // distances to the old place) or the task gets a manual
+                // assignee (the sequential flow must not keep offering it).
+                bool destinationChanged = task.Latitude != originalLatitude ||
+                                          task.Longitude != originalLongitude;
+                bool manuallyAssigned = task.AssignedTo != null &&
+                                        task.AssignedTo != originalAssignedTo;
+                if (destinationChanged || manuallyAssigned)
+                {
+                    await _taskAssignment.CancelActiveForTaskAsync(
+                        _context,
+                        task.Id,
+                        destinationChanged
+                            ? "Task destination changed during assignment"
+                            : "Task was assigned manually during the assignment process");
+                }
 
                 return Ok(new
                 {
@@ -2578,6 +2717,15 @@ namespace TODOLISTAPI.Controllers
 
         // 1..31. Used by Monthly only; shorter months clamp to their last day.
         public int? RecurrenceDayOfMonth { get; set; }
+
+        // -------------------- nearest-member assignment (Feature 8) ----
+        // "manual" (default) keeps existing behaviour; "nearest" starts
+        // the sequential nearest-member offer flow right after creation.
+        public string? AssignmentMethod { get; set; }
+
+        // Optional response window override in minutes; clamped by
+        // TaskAssignmentService.ResolveTimeoutMinutes.
+        public int? ResponseTimeoutMinutes { get; set; }
     }
 
     public class CreateGroupRequest

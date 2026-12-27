@@ -10,5 +10,18 @@
     // Development/demo only: allows the "Demo GPS" simulation used in
     // FYP demonstrations. Production (appsettings.json) keeps this false.
     "AllowDemoGps": true
+  },
+
+  "TaskAssignment": {
+    // Feature 8 — dev/demo defaults (mirror of appsettings.Development.json).
+    "ResponseTimeoutMinutes": 2,
+    "LocationMaxAgeMinutes": 5,
+    "SweepIntervalSeconds": 15
+  },
+
+  "GpsSimulation": {
+    // Development/demo ONLY (Feature 8 test aid) — see appsettings.Development.json.
+    "Enabled": true,
+    "AllowedUserIds": []
   }
 }

@@ -35,6 +35,11 @@ builder.Services.AddScoped<GroupArrivalService>();
 builder.Services.AddScoped<TaskRecurrenceService>();
 builder.Services.AddScoped<TaskDependencyService>();
 
+// Nearest-member assignment (Feature 8): the sequential offer engine
+// plus the backend timeout sweep that enforces response deadlines
+// even when every phone is offline (spec §6).
+builder.Services.AddScoped<TaskAssignmentService>();
+
 // Task Attachments: file storage (validation + disk) and the single
 // place that decides who may upload / view / download / delete.
 builder.Services.AddScoped<TaskAttachmentStorage>();
@@ -48,6 +53,7 @@ builder.Services.AddHostedService<TemporaryMemberSweeper>();
 builder.Services.AddHostedService<ContactRequestSchemaCheck>();
 builder.Services.AddHostedService<TaskExpiryService>();
 builder.Services.AddHostedService<AttendanceSessionFinalizer>();
+builder.Services.AddHostedService<TaskAssignmentTimeoutService>();
 builder.Services.AddScoped<AttendanceService>();
 
 // =====================================================

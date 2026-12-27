@@ -1485,3 +1485,9 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_TaskComments_Task_Crea
 
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_TaskComments_UserId' AND object_id = OBJECT_ID('TaskComments'))
     CREATE INDEX IX_TaskComments_UserId ON TaskComments (UserId);
+
+
+
+
+    SELECT * FROM Notifications WHERE UserId = 1
+    select * from Users
