@@ -1000,6 +1000,7 @@ public sealed class TaskAssignmentService
             .FirstOrDefaultAsync();
 
         var (canManage, _) = await CanManageAsync(db, task, userId);
+        var isTaskCreator = task.CreatedBy == userId;
         var isCurrentRecipient = process != null && process.CurrentMemberUserId == userId;
 
         if (!canManage && !isCurrentRecipient)
@@ -1012,6 +1013,7 @@ public sealed class TaskAssignmentService
                 processStatus = process?.ProcessStatus,
                 isCurrentRecipient = false,
                 canManage = false,
+                isTaskCreator = false,
                 message = process == null
                     ? "No nearest-member assignment has been started for this task."
                     : "Assignment history is visible only to the task creator, group admins, and the current recipient."
@@ -1025,6 +1027,7 @@ public sealed class TaskAssignmentService
                 taskId,
                 processStatus = (string?)null,
                 canManage,
+                isTaskCreator,
                 isCurrentRecipient,
                 message = "No nearest-member assignment has been started for this task."
             });
@@ -1051,6 +1054,7 @@ public sealed class TaskAssignmentService
             startedAt = process.StartedAt,
             completedAt = process.CompletedAt,
             canManage,
+            isTaskCreator,
             isCurrentRecipient,
             task = new
             {

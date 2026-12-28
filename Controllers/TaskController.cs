@@ -567,6 +567,20 @@ namespace TODOLISTAPI.Controllers
 
                 var today = DateOnly.FromDateTime(DateTime.Today);
 
+                // Feature 8 privacy: any task with a nearest-member assignment process
+                // is PRIVATE. Only the task creator and the currently selected / assigned
+                // member may see it. Everyone else (including declined, timed-out, and
+                // uncontacted members) never sees it in their dashboard.
+                var restrictedNearestTaskIds = await _context.TaskAssignmentProcesses.AsNoTracking()
+                    .Where(p => p.GroupId == groupId &&
+                                p.Task.CreatedBy != userId.Value &&
+                                (p.Task.AssignedTo != null
+                                    ? p.Task.AssignedTo != userId.Value
+                                    : p.CurrentMemberUserId != userId.Value))
+                    .Select(p => p.TaskId)
+                    .Distinct()
+                    .ToListAsync();
+
                 IQueryable<Models.Task> query = _context.Tasks
                     .AsNoTracking()
                     .Where(x =>
@@ -574,7 +588,8 @@ namespace TODOLISTAPI.Controllers
                         x.IsTimeBased == isTimeBased &&
                         x.Status != "Done" &&
                         x.Status != "Cancelled" &&
-                        x.Status != "Expired");
+                        x.Status != "Expired" &&
+                        !restrictedNearestTaskIds.Contains(x.Id));
 
                 switch ((tab ?? "").ToLower())
                 {
@@ -2737,6 +2752,20 @@ namespace TODOLISTAPI.Controllers
                     }
                 ).ToListAsync();
 
+                // Feature 8 privacy: any task with a nearest-member assignment process
+                // is PRIVATE. Only the task creator and the currently selected / assigned
+                // member may see it. Everyone else (including declined, timed-out, and
+                // uncontacted members) never sees it in their dashboard.
+                var hiddenNearestTaskIds = await _context.TaskAssignmentProcesses.AsNoTracking()
+                    .Where(p => p.GroupId == groupId &&
+                                p.Task.CreatedBy != currentUserId &&
+                                (p.Task.AssignedTo != null
+                                    ? p.Task.AssignedTo != currentUserId
+                                    : p.CurrentMemberUserId != currentUserId))
+                    .Select(p => p.TaskId)
+                    .Distinct()
+                    .ToListAsync();
+
                 var tasks = await (
                     from t in _context.Tasks
                     join creator in _context.Users
@@ -2747,7 +2776,7 @@ namespace TODOLISTAPI.Controllers
                         on t.AssignedTo equals assigned.Id into assignedJoin
                     from assigned in assignedJoin.DefaultIfEmpty()
 
-                    where t.GroupId == groupId
+                    where t.GroupId == groupId && !hiddenNearestTaskIds.Contains(t.Id)
 
                     select new
                     {
@@ -2854,6 +2883,10 @@ namespace TODOLISTAPI.Controllers
                     .Take(60)
                     .ToListAsync();
 
+                var creatorNameByTaskId = tasks
+                    .Where(t => !string.IsNullOrWhiteSpace(t.createdByName))
+                    .ToDictionary(t => t.id, t => t.createdByName);
+
                 var recentActivity = activityRows
                     .GroupBy(a => new
                     {
@@ -2865,23 +2898,30 @@ namespace TODOLISTAPI.Controllers
                     .Select(g => g.First())
                     .OrderByDescending(a => a.sentAt)
                     .Take(15)
-                    // Shared-feed wording: "You created the task ..." rows were
-                    // written for their original recipient; every group member
-                    // reads this feed, so the creator row is rendered in third
-                    // person (the row already carries the creator's name).
-                    .Select(a => new
+                    // Shared-feed wording: always use the actual task creator's name
+                    // for TaskCreated rows (falling back to senderName if unavailable).
+                    .Select(a =>
                     {
-                        a.id,
-                        a.taskId,
-                        a.taskTitle,
-                        a.type,
-                        message = a.type == "TaskCreated" && !string.IsNullOrWhiteSpace(a.senderName)
-                            ? $"{a.senderName} created the task \"{a.taskTitle}\"."
-                            : a.message,
-                        a.senderId,
-                        a.senderName,
-                        a.isRead,
-                        a.sentAt
+                        var taskCreatorName = a.taskId.HasValue && creatorNameByTaskId.TryGetValue(a.taskId.Value, out var name)
+                            ? name
+                            : a.senderName;
+
+                        return new
+                        {
+                            a.id,
+                            a.taskId,
+                            a.taskTitle,
+                            a.type,
+                            message = a.type == "TaskCreated" && !string.IsNullOrWhiteSpace(taskCreatorName)
+                                ? $"{taskCreatorName} created the task \"{a.taskTitle}\"."
+                                : a.message,
+                            a.senderId,
+                            senderName = a.type == "TaskCreated" && !string.IsNullOrWhiteSpace(taskCreatorName)
+                                ? taskCreatorName
+                                : a.senderName,
+                            a.isRead,
+                            a.sentAt
+                        };
                     })
                     .ToList();
 

@@ -1626,6 +1626,12 @@ namespace TODOLISTAPI.Controllers
                         "TaskAssigned",
                         $"{creatorName} assigned the task \"{task.Title}\" to you.");
                 }
+                else if (isNearestAssignment)
+                {
+                    // Feature 8 (spec §1/§4): the private assignment offer
+                    // notification was already queued by StartForNewTaskAsync.
+                    // Do not fall through to the personal "for yourself" alert.
+                }
                 else
                 {
                     QueueNotification(
