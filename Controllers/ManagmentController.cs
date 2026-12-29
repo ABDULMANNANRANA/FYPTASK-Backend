@@ -1460,6 +1460,19 @@ namespace TODOLISTAPI.Controllers
                         return BadRequest(new { success = false, message = "Every required member must be an active registered member of the selected group." });
                 }
 
+                // -------------------- task priority --------------------
+                // Applies to BOTH personal and group tasks. Absent/null keeps
+                // the historical default ("Medium"), so an older client that
+                // never sends the field behaves exactly as before.
+                if (!TaskPriorityOptions.TryNormalize(model.Priority, out var taskPriority))
+                {
+                    return BadRequest(new
+                    {
+                        success = false,
+                        message = "Priority must be Low, Medium or High."
+                    });
+                }
+
                 // -------------------- persist --------------------
                 await using var transaction =
                     await _context.Database.BeginTransactionAsync();
@@ -1487,6 +1500,9 @@ namespace TODOLISTAPI.Controllers
                     AssignedTo = assignedTo,
 
                     Status = "Pending",
+
+                    Priority = taskPriority,
+
                     IsGroupArrival = model.IsGroupArrival,
                     GroupArrivalStatus = model.IsGroupArrival ? GroupArrival.Waiting : null,
                     DestinationName = model.IsGroupArrival ? (model.DestinationName?.Trim() ?? model.Title.Trim()) : null,
@@ -1683,6 +1699,8 @@ namespace TODOLISTAPI.Controllers
                         geofenceEnabled = task.GeofenceEnabled,
                         groupId = task.GroupId,
                         status = task.Status,
+                        priority = task.Priority,
+                        priorityWeight = TaskPriorityOptions.Weight(task.Priority),
                         createdBy = task.CreatedBy,
                         assignedTo = task.AssignedTo,
                         createdAt = task.CreatedAt,
@@ -1866,6 +1884,23 @@ namespace TODOLISTAPI.Controllers
                 decimal? originalLatitude = task.Latitude;
                 decimal? originalLongitude = task.Longitude;
                 int? originalAssignedTo = task.AssignedTo;
+
+                // -------- task priority (personal AND group tasks) --------
+                // null => the client did not send the field: keep whatever is
+                // stored, so an older Edit screen never resets it to Medium.
+                var updatedPriority = task.Priority;
+
+                if (request.Priority != null &&
+                    !TaskPriorityOptions.TryNormalize(request.Priority, out updatedPriority))
+                {
+                    return BadRequest(new
+                    {
+                        success = false,
+                        message = "Priority must be Low, Medium or High."
+                    });
+                }
+
+                task.Priority = updatedPriority;
 
                 task.Title = request.Title.Trim();
                 task.Description = request.Description.Trim();
@@ -2106,6 +2141,8 @@ namespace TODOLISTAPI.Controllers
                         isTimeBased = task.IsTimeBased,
                         groupId = task.GroupId,
                         status = task.Status,
+                        priority = task.Priority,
+                        priorityWeight = TaskPriorityOptions.Weight(task.Priority),
                         createdBy = task.CreatedBy,
                         assignedTo = task.AssignedTo,
                         updatedAt = task.UpdatedAt,
@@ -2682,6 +2719,11 @@ namespace TODOLISTAPI.Controllers
 
         public string Description { get; set; } = "";
 
+        // Task priority (personal AND group tasks): Low | Medium | High.
+        // Omitted / null => "Medium", so every existing client keeps the
+        // exact request body it sends today.
+        public string? Priority { get; set; }
+
         public DateOnly? DueDate { get; set; }
 
         public TimeOnly? DueTime { get; set; }
@@ -2769,6 +2811,10 @@ namespace TODOLISTAPI.Controllers
         public string Title { get; set; } = "";
 
         public string Description { get; set; } = "";
+
+        // Low | Medium | High. null  => leave the stored priority untouched
+        // (an older client that does not know the field can never reset it).
+        public string? Priority { get; set; }
 
         public DateOnly? DueDate { get; set; }
 

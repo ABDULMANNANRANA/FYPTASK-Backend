@@ -60,6 +60,19 @@ public sealed class TaskExpiryService(
                     "TaskExpiryService expired {Count} overdue task(s).",
                     expiredCount);
             }
+
+            // Dependency rule: an EXPIRED task can never become Done again, so a
+            // dependency pointing at it would block the dependent task forever.
+            // Such links are removed here (and kept in the dependency history).
+            // Runs on EVERY sweep — not only when something expired this minute —
+            // so links pointing at already-expired tasks are cleaned up too.
+            int detached = await DetachDependenciesOnExpiredPrerequisitesAsync(stoppingToken);
+            if (detached > 0)
+            {
+                logger.LogInformation(
+                    "TaskExpiryService removed {Count} dependency link(s) whose prerequisite had expired.",
+                    detached);
+            }
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
@@ -177,6 +190,112 @@ public sealed class TaskExpiryService(
         }
 
         return expiredCount;
+    }
+
+    /// <summary>
+    /// ============================================================
+    /// DEPENDENCY CLEAN-UP AFTER EXPIRY  (rule: expired != prerequisite)
+    /// ============================================================
+    ///
+    /// An expired task can never become Done again (this service only moves
+    /// Pending/Snoozed -> Expired), so keeping a dependency on it would block
+    /// the dependent task FOREVER with no way out for the user.
+    ///
+    /// Therefore every link whose prerequisite is Expired is :
+    ///   1. DELETED  -> the dependent task is free again (drops off the
+    ///                   dashboard as blocked),
+    ///   2. LOGGED   -> a TaskDependencyLogs row keeps the story visible in
+    ///                   the task's dependency history ("removed because
+    ///                   the prerequisite expired"), so nothing is silently
+    ///                   lost.
+    ///
+    /// Deletion is committed FIRST so the dependent task is freed even if the
+    /// history insert fails (e.g. the log table has not been created yet —
+    /// see Database/TaskDependencyLog.sql). History is best effort on purpose:
+    /// never let an audit write re-block a user's task.
+    /// </summary>
+    public async Task<int> DetachDependenciesOnExpiredPrerequisitesAsync(CancellationToken ct = default)
+    {
+        using var scope = scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<TodoSmartAlertsContext>();
+
+        var expiredLinks = await db.TaskDependencies
+            .Join(
+                db.Tasks,
+                link => link.DependsOnTaskId,
+                prerequisite => prerequisite.Id,
+                (link, prerequisite) => new { Link = link, Prerequisite = prerequisite })
+            .Where(x => x.Prerequisite.Status == "Expired")
+            .Select(x => new
+            {
+                x.Link.Id,
+                x.Link.TaskId,
+                x.Link.DependsOnTaskId,
+                x.Link.CreatedBy,
+                Title = x.Prerequisite.Title,
+            })
+            .ToListAsync(ct);
+
+        if (expiredLinks.Count == 0)
+        {
+            return 0;
+        }
+
+        // ---- 1. delete the links (this is what frees the dependent task) ----
+        var linkIds = expiredLinks.Select(x => x.Id).ToList();
+
+        var links = await db.TaskDependencies
+            .Where(link => linkIds.Contains(link.Id))
+            .ToListAsync(ct);
+
+        if (links.Count == 0)
+        {
+            return 0;
+        }
+
+        db.TaskDependencies.RemoveRange(links);
+
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException ex)
+        {
+            logger.LogWarning(
+                ex,
+                "TaskExpiryService could not remove {Count} dependency link(s) pointing at expired tasks.",
+                links.Count);
+            return 0;
+        }
+
+        // ---- 2. keep the history (best effort, never blocks the app) ----
+        try
+        {
+            var now = DateTime.Now;
+
+            db.TaskDependencyLogs.AddRange(expiredLinks.Select(x => new TaskDependencyLog
+            {
+                TaskId = x.TaskId,
+                DependsOnTaskId = x.DependsOnTaskId,
+                PrerequisiteTitle = string.IsNullOrWhiteSpace(x.Title) ? "(deleted task)" : x.Title!,
+                PrerequisiteStatus = "Expired",
+                Action = "AutoRemovedOnExpiry",
+                Reason = "The prerequisite expired, so this dependency was removed automatically.",
+                CreatedBy = x.CreatedBy,
+                CreatedAt = now,
+            }));
+
+            await db.SaveChangesAsync(ct);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(
+                ex,
+                "Dependency links were removed but the dependency history could not be saved. "
+                + "Run Database/TaskDependencyLog.sql to create the TaskDependencyLogs table.");
+        }
+
+        return links.Count;
     }
 
     /// <summary>

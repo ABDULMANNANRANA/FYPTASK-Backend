@@ -54,6 +54,9 @@ public partial class TodoSmartAlertsContext : DbContext
     // and group task prerequisites. See Models/TaskDependency.cs.
     public virtual DbSet<TaskDependency> TaskDependencies { get; set; }
 
+    /// <summary>History of dependency links removed automatically (see TaskDependencyLog).</summary>
+    public virtual DbSet<TaskDependencyLog> TaskDependencyLogs { get; set; }
+
     // Group Attendance — sessions + per-member records. See
     // Models/AttendanceSession.cs / AttendanceRecord.cs.
     public virtual DbSet<AttendanceSession> AttendanceSessions { get; set; }
@@ -65,6 +68,11 @@ public partial class TodoSmartAlertsContext : DbContext
     public virtual DbSet<UserLocation> UserLocations { get; set; }
 
     public virtual DbSet<UserSetting> UserSettings { get; set; }
+
+    // Task Preferences (Settings -> Preferences -> Task Preferences).
+    // Per-user default priority / reminder / task type. See
+    // Models/TaskPreference.cs and Controllers/TaskPreferenceController.cs.
+    public virtual DbSet<TaskPreference> TaskPreferences { get; set; }
 
     // Nearest-member assignment (Feature 8) — sequential offer queue
     // for group tasks. See Models/TaskAssignmentProcess.cs /
@@ -259,6 +267,32 @@ public partial class TodoSmartAlertsContext : DbContext
                 .HasConstraintName("FK_Notifications_User");
         });
 
+        // ---- Task dependency history (auto-removed links) ----
+        // Simple standalone table: no navigation properties on purpose,
+        // so history rows survive a task being deleted later.
+        modelBuilder.Entity<TaskDependencyLog>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+
+            entity.Property(e => e.Action)
+                .HasMaxLength(40)
+                .IsUnicode(false);
+            entity.Property(e => e.PrerequisiteStatus)
+                .HasMaxLength(20)
+                .IsUnicode(false);
+            entity.Property(e => e.PrerequisiteTitle)
+                .HasMaxLength(300)
+                .IsUnicode(false);
+            entity.Property(e => e.Reason)
+                .HasMaxLength(400)
+                .IsUnicode(false);
+            entity.Property(e => e.CreatedAt)
+                .HasDefaultValueSql("(getdate())")
+                .HasColumnType("datetime");
+
+            entity.HasIndex(e => e.TaskId);
+        });
+
         modelBuilder.Entity<SnoozeLog>(entity =>
         {
             entity.HasKey(e => e.Id).HasName("PK__SnoozeLo__3214EC07D8C584B4");
@@ -308,6 +342,16 @@ public partial class TodoSmartAlertsContext : DbContext
             entity.Property(e => e.UpdatedAt)
                 .HasDefaultValueSql("(getdate())")
                 .HasColumnType("datetime");
+
+            // -------- TASK PRIORITY (personal AND group tasks) --------
+            // Low / Medium / High, default Medium so every pre-existing
+            // row keeps its old behaviour. Column added by
+            // database/TaskPriority.sql (no EF migration).
+            entity.Property(e => e.Priority)
+                .HasMaxLength(20)
+                .IsUnicode(false)
+                .IsRequired()
+                .HasDefaultValue(TaskPriorityOptions.Medium);
 
             entity.HasOne(d => d.AssignedToNavigation).WithMany(p => p.TaskAssignedToNavigations)
                 .HasForeignKey(d => d.AssignedTo)
@@ -1070,6 +1114,60 @@ public partial class TodoSmartAlertsContext : DbContext
                 .HasForeignKey(d => d.UserId)
                 .OnDelete(DeleteBehavior.Cascade)
                 .HasConstraintName("FK_DeviceTokens_Users");
+        });
+
+        // ============================================================
+        // Task Preferences (Settings -> Preferences -> Task Preferences)
+        // ------------------------------------------------------------
+        // Per-user default task settings, saved with a basic SQL script
+        // (database/TaskPreferences.sql) instead of an EF migration.
+        // The model still has to match that script exactly, otherwise
+        // EF would try to query columns that do not exist.
+        // ============================================================
+        modelBuilder.Entity<TaskPreference>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("PK_TaskPreferences");
+
+            entity.ToTable("TaskPreferences");
+
+            entity.Property(e => e.Priority)
+                .HasMaxLength(20)
+                .IsUnicode(false)
+                .IsRequired()
+                .HasDefaultValue(TaskPreferenceOptions.Medium);
+
+            entity.Property(e => e.TaskType)
+                .HasMaxLength(20)
+                .IsUnicode(false)
+                .IsRequired()
+                .HasDefaultValue(TaskPreferenceOptions.Personal);
+
+            entity.Property(e => e.ReminderEnabled)
+                .HasDefaultValue(false);
+
+            entity.Property(e => e.IsActive)
+                .HasDefaultValue(true);
+
+            entity.Property(e => e.CreatedAt)
+                .HasColumnType("datetime2")
+                .IsRequired();
+
+            // Hot path: "this user's preferences, newest first" plus the
+            // lookup of the single active row.
+            entity.HasIndex(e => new { e.UserId, e.IsActive })
+                .HasDatabaseName("IX_TaskPreferences_UserId_IsActive");
+
+            entity.HasIndex(e => new { e.UserId, e.CreatedAt })
+                .HasDatabaseName("IX_TaskPreferences_UserId_CreatedAt");
+
+            // Preferences are owned by the user and must never outlive
+            // the account. No collections are added on User, so this
+            // navigation stays inside this feature.
+            entity.HasOne(d => d.User)
+                .WithMany()
+                .HasForeignKey(d => d.UserId)
+                .OnDelete(DeleteBehavior.Cascade)
+                .HasConstraintName("FK_TaskPreferences_Users");
         });
 
         OnModelCreatingPartial(modelBuilder);

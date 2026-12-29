@@ -335,7 +335,7 @@ GO
 /* -- Guard: never run against a system database ---------------------------- */
 IF DB_NAME() IN (N'master', N'tempdb', N'model', N'msdb')
 BEGIN
-    RAISERROR (N'You are connected to %s. Pick your TDLMS database in the dropdown and run the script again.', 16, 1, DB_NAME());
+    RAISERROR (N'You are connected to a system database. Pick your FYPTASK database and run again.', 16, 1, DB_NAME());
     RETURN;
 END
 GO
@@ -1807,4 +1807,188 @@ DROP TABLE IF EXISTS dbo.DevLocationOverrides;
 DROP TABLE IF EXISTS dbo.TaskAssignmentRequests;
 DROP TABLE IF EXISTS dbo.TaskAssignmentProcesses;
 */
+GO
+
+
+
+
+
+
+
+SELECT t.Id, t.Title, t.CreatedBy, t.AssignedTo, t.Status,
+       p.ProcessStatus, p.CurrentMemberUserId, p.CurrentRequestId
+FROM Tasks t
+LEFT JOIN TaskAssignmentProcesses p ON p.TaskId = t.Id
+WHERE t.Title = 'go to saddar';
+
+
+
+
+
+
+
+
+
+
+-- ============================================================
+-- 1. TaskAssignmentProcesses
+--    One row per sequential nearest-member workflow on a task.
+-- ============================================================
+CREATE TABLE TaskAssignmentProcesses (
+    Id INT IDENTITY(1,1) PRIMARY KEY,
+    TaskId INT NOT NULL,
+    GroupId INT NOT NULL,
+    CreatedBy INT NOT NULL,
+    ProcessStatus VARCHAR(20) NOT NULL DEFAULT 'Pending',
+        -- Allowed: 'Pending', 'Assigned', 'Exhausted', 'Cancelled'
+    CurrentMemberUserId INT NULL,       -- Currently selected nearest member
+    CurrentRequestId INT NULL,          -- Active TaskAssignmentRequests.Id
+    ResponseTimeoutMinutes INT NOT NULL DEFAULT 2,
+    OffersSent INT NOT NULL DEFAULT 0,
+    StartedAt DATETIME NOT NULL DEFAULT GETDATE(),
+    CompletedAt DATETIME NULL,
+    CancelReason NVARCHAR(255) NULL,
+
+    CONSTRAINT FK_TaskAssignmentProcesses_Task
+        FOREIGN KEY (TaskId) REFERENCES Tasks(Id) ON DELETE CASCADE,
+    CONSTRAINT CK_TaskAssignmentProcesses_Status
+        CHECK (ProcessStatus IN ('Pending', 'Assigned', 'Exhausted', 'Cancelled'))
+);
+
+-- Guarantees only ONE active ('Pending') process per task at a time
+CREATE UNIQUE INDEX UX_TaskAssignmentProcesses_ActiveTask
+ON TaskAssignmentProcesses (TaskId)
+WHERE ProcessStatus = 'Pending';
+
+CREATE INDEX IX_TaskAssignmentProcesses_GroupId
+ON TaskAssignmentProcesses (GroupId);
+
+
+-- ============================================================
+-- 2. TaskAssignmentRequests
+--    One row per private offer sent to ONE member (full history).
+-- ============================================================
+CREATE TABLE TaskAssignmentRequests (
+    Id INT IDENTITY(1,1) PRIMARY KEY,
+    ProcessId INT NOT NULL,
+    TaskId INT NOT NULL,
+    GroupId INT NOT NULL,
+    OfferedToUserId INT NOT NULL,       -- Member who received this offer
+    DistanceInMeters FLOAT NOT NULL,
+    IsSimulatedLocation BIT NOT NULL DEFAULT 0,
+    SequenceNumber INT NOT NULL,        -- 1 = nearest, 2 = next nearest, ...
+    RequestStatus VARCHAR(20) NOT NULL DEFAULT 'Pending',
+        -- Allowed: 'Pending', 'Accepted', 'Declined', 'TimedOut', 'Cancelled'
+    OfferedAt DATETIME NOT NULL DEFAULT GETDATE(),
+    ResponseDeadline DATETIME NOT NULL, -- Server-enforced expiry timestamp
+    RespondedAt DATETIME NULL,
+
+    CONSTRAINT FK_TaskAssignmentRequests_Process
+        FOREIGN KEY (ProcessId) REFERENCES TaskAssignmentProcesses(Id) ON DELETE CASCADE,
+    CONSTRAINT CK_TaskAssignmentRequests_Status
+        CHECK (RequestStatus IN ('Pending', 'Accepted', 'Declined', 'TimedOut', 'Cancelled'))
+);
+
+-- Fast lookup for member's active offers & timeout sweep
+CREATE INDEX IX_TaskAssignmentRequests_MemberStatus
+ON TaskAssignmentRequests (OfferedToUserId, RequestStatus);
+
+CREATE INDEX IX_TaskAssignmentRequests_PendingDeadline
+ON TaskAssignmentRequests (RequestStatus, ResponseDeadline)
+WHERE RequestStatus = 'Pending';
+
+CREATE INDEX IX_TaskAssignmentRequests_TaskId
+ON TaskAssignmentRequests (TaskId);
+
+
+SELECT
+    t.Id AS TaskId,
+    t.Title,
+    t.CreatedBy,
+    t.AssignedTo,
+    t.Status AS TaskStatus,
+    p.ProcessStatus,
+    p.CurrentMemberUserId,
+    p.OffersSent,
+    p.ResponseTimeoutMinutes,
+    p.StartedAt,
+    p.CompletedAt
+FROM Tasks t
+INNER JOIN TaskAssignmentProcesses p ON p.TaskId = t.Id
+ORDER BY p.StartedAt DESC;
+
+
+
+SELECT
+    r.TaskId,
+    r.SequenceNumber AS Attempt,
+    r.OfferedToUserId AS MemberId,
+    u.FirstName + ' ' + u.LastName AS MemberName,
+    ROUND(r.DistanceInMeters, 0) AS DistanceMeters,
+    r.IsSimulatedLocation,
+    r.RequestStatus,
+    r.OfferedAt,
+    r.ResponseDeadline,
+    r.RespondedAt
+FROM TaskAssignmentRequests r
+LEFT JOIN Users u ON u.Id = r.OfferedToUserId
+WHERE r.TaskId = 118 -- replace with your TaskId
+ORDER BY r.SequenceNumber;
+
+
+SELECT
+    t.Id AS TaskId,
+    t.Title,
+    t.CreatedBy AS CreatorUserId,
+    COALESCE(t.AssignedTo, p.CurrentMemberUserId) AS OnlyVisibleMemberUserId
+FROM Tasks t
+INNER JOIN TaskAssignmentProcesses p ON p.TaskId = t.Id;
+
+
+
+
+
+
+SELECT TOP 10 Id, TaskId, UserId, Type, Message, IsRead, SentAt
+FROM Notifications
+WHERE Type IN ('TaskAssignmentOffer', 'TaskAssignmentExhausted')
+ORDER BY SentAt DESC;
+
+
+
+
+
+
+
+
+CREATE TABLE dbo.TaskPreferences
+(
+    Id              INT           IDENTITY(1,1) NOT NULL,
+    UserId          INT           NOT NULL,
+    Priority        NVARCHAR(20)  NOT NULL DEFAULT (N'Medium'),
+    ReminderEnabled BIT           NOT NULL DEFAULT (0),
+    TaskType        NVARCHAR(20)  NOT NULL DEFAULT (N'Personal'),
+    IsActive        BIT           NOT NULL DEFAULT (1),
+    CreatedAt       DATETIME2(0)  NOT NULL DEFAULT (SYSUTCDATETIME()),
+    CONSTRAINT PK_TaskPreferences PRIMARY KEY CLUSTERED (Id)
+);
+
+CREATE INDEX IX_TaskPreferences_UserId_IsActive  ON dbo.TaskPreferences (UserId, IsActive);
+CREATE INDEX IX_TaskPreferences_UserId_CreatedAt ON dbo.TaskPreferences (UserId, CreatedAt DESC);
+
+
+ALTER TABLE Tasks
+ADD Priority NVARCHAR(20) NOT NULL DEFAULT 'Medium';
+GO
+
+
+-- 2) sirf Low / Medium / High allow karo
+ALTER TABLE Tasks
+ADD CONSTRAINT CK_Tasks_Priority
+CHECK (Priority IN ('Low', 'Medium', 'High'));
+GO
+
+-- 3) sorting ke liye index
+CREATE INDEX IX_Tasks_Priority
+ON Tasks (GroupId, Priority, DueDate);
 GO

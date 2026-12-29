@@ -617,7 +617,13 @@ namespace TODOLISTAPI.Controllers
                 }
 
                 var tasks = await query
-                    .OrderBy(x => x.DueDate)
+                    // Task priority first (High -> Medium -> Low), then the
+                    // normal chronological order inside each priority band.
+                    // The CASE translates to plain SQL, so no client change is
+                    // required to get the sorted list.
+                    .OrderByDescending(x =>
+                        x.Priority == "High" ? 3 : x.Priority == "Medium" ? 2 : 1)
+                    .ThenBy(x => x.DueDate)
                     .ThenBy(x => x.DueTime)
                     .Select(x => new
                     {
@@ -628,6 +634,11 @@ namespace TODOLISTAPI.Controllers
                         dueTime = x.DueTime,
                         isTimeBased = x.IsTimeBased,
                         isCompleted = x.Status == "Done",
+
+                        // -------- task priority (personal & group) --------
+                        priority = x.Priority,
+                        priorityWeight = x.Priority == "High" ? 3
+                            : x.Priority == "Medium" ? 2 : 1,
                         status = x.Status,
                         groupId = x.GroupId,
                         createdBy = x.CreatedBy,
@@ -733,13 +744,22 @@ namespace TODOLISTAPI.Controllers
                 }
 
                 var tasks = await query
-                    .OrderBy(t => t.DueDate)
+                    // Task priority first (High -> Medium -> Low), then the
+                    // usual chronological order inside each priority band.
+                    .OrderByDescending(t =>
+                        t.Priority == "High" ? 3 : t.Priority == "Medium" ? 2 : 1)
+                    .ThenBy(t => t.DueDate)
                     .ThenBy(t => t.DueTime)
                     .Select(t => new
                     {
                         id = t.Id,
 
                         title = t.Title,
+
+                        // -------- task priority (personal & group) --------
+                        priority = t.Priority,
+                        priorityWeight = t.Priority == "High" ? 3
+                            : t.Priority == "Medium" ? 2 : 1,
 
                         description = t.Description,
 
@@ -913,6 +933,12 @@ namespace TODOLISTAPI.Controllers
                                 : null,
 
                         t.Status,
+
+                        // Task priority (Low / Medium / High) — shown in the
+                        // task detail screen and used by the Edit screens as
+                        // the initial value of the priority selector.
+                        t.Priority,
+
                         t.Latitude,
                         t.Longitude,
                         t.GeofenceRadiusMeters,
@@ -1143,6 +1169,106 @@ namespace TODOLISTAPI.Controllers
                 {
                     success = false,
                     message = "Failed to fetch task."
+                });
+            }
+        }
+
+        // ============================================================
+        // PUT: api/Task/task/{id}/priority
+        // ------------------------------------------------------------
+        // Changes ONLY the priority of a task (any type: time based,
+        // non-time based, location based — personal or group).
+        //
+        // Why a dedicated endpoint instead of the full edit screens?
+        // The three Edit screens (time / non-time / location) are
+        // separate implementations, so putting priority inside them
+        // would mean repeating the same wiring three times. One small
+        // endpoint + one control on the task detail screen covers every
+        // task type and keeps the existing edit flows untouched.
+        //
+        // Creator only — the same rule as PUT api/Managment/{id}.
+        // ============================================================
+        [HttpPut("task/{id:int}/priority")]
+        public async Task<IActionResult> UpdateTaskPriority(
+            int id,
+            [FromBody] UpdateTaskPriorityRequest request)
+        {
+            try
+            {
+                var userId = GetCurrentUserId();
+
+                if (userId == null)
+                {
+                    return Unauthorized(new
+                    {
+                        success = false,
+                        message = "User is not authenticated."
+                    });
+                }
+
+                if (request == null || string.IsNullOrWhiteSpace(request.Priority))
+                {
+                    return BadRequest(new
+                    {
+                        success = false,
+                        message = "Priority is required."
+                    });
+                }
+
+                if (!TaskPriorityOptions.TryNormalize(request.Priority, out var priority))
+                {
+                    return BadRequest(new
+                    {
+                        success = false,
+                        message = "Priority must be Low, Medium or High."
+                    });
+                }
+
+                var task = await _context.Tasks
+                    .FirstOrDefaultAsync(t => t.Id == id);
+
+                if (task == null)
+                {
+                    return NotFound(new
+                    {
+                        success = false,
+                        message = "Task not found."
+                    });
+                }
+
+                if (task.CreatedBy != userId.Value)
+                {
+                    return StatusCode(403, new
+                    {
+                        success = false,
+                        message = "Only the task creator can change its priority."
+                    });
+                }
+
+                task.Priority = priority;
+                task.UpdatedAt = DateTime.Now;
+
+                await _context.SaveChangesAsync();
+
+                return Ok(new
+                {
+                    success = true,
+                    message = "Task priority updated.",
+                    data = new
+                    {
+                        id = task.Id,
+                        priority = task.Priority,
+                        priorityWeight = TaskPriorityOptions.Weight(task.Priority)
+                    }
+                });
+            }
+            catch (Exception)
+            {
+                return StatusCode(500, new
+                {
+                    success = false,
+                    message = "Failed to update the task priority.",
+                    error = "An internal server error occurred."
                 });
             }
         }
@@ -1670,6 +1796,10 @@ namespace TODOLISTAPI.Controllers
                         isCompleted = true,
                         groupId = t.GroupId,
 
+                        // Task priority (additive) — the history list shows
+                        // the same badge as the dashboards.
+                        priority = t.Priority,
+
                         isLocationBased =
                             t.Latitude != null &&
                             t.Longitude != null,
@@ -1725,6 +1855,10 @@ namespace TODOLISTAPI.Controllers
                         isExpired = true,
                         expiredAt = t.UpdatedAt,
                         groupId = t.GroupId,
+
+                        // Task priority (additive) — the history list shows
+                        // the same badge as the dashboards.
+                        priority = t.Priority,
 
                         isLocationBased =
                             t.Latitude != null &&
@@ -2788,6 +2922,13 @@ namespace TODOLISTAPI.Controllers
                         dueDate = t.DueDate,
                         dueTime = t.DueTime,
 
+                        // -------- task priority (personal & group) --------
+                        // Every member of the group sees the same value; the
+                        // badge in the dashboard is rendered from this field.
+                        priority = t.Priority,
+                        priorityWeight = t.Priority == "High" ? 3
+                            : t.Priority == "Medium" ? 2 : 1,
+
                         groupId = t.GroupId,
 
                         createdBy = t.CreatedBy,
@@ -2830,7 +2971,10 @@ namespace TODOLISTAPI.Controllers
                             : t.RecurrenceSeries.RecurrenceType
                     }
                 )
-                .OrderByDescending(t => t.createdAt)
+                // High priority tasks first, then the newest task on top
+                // (the previous behaviour) inside each priority band.
+                .OrderByDescending(t => t.priorityWeight)
+                .ThenByDescending(t => t.createdAt)
                 .ToListAsync();
 
                 var taskIds = tasks
@@ -3887,6 +4031,15 @@ namespace TODOLISTAPI.Controllers
     public class SnoozeTaskRequest
     {
         public int MinutesToSnooze { get; set; }
+    }
+
+    /// <summary>
+    /// Body of PUT api/Task/task/{id}/priority.
+    /// Low | Medium | High (case-insensitive).
+    /// </summary>
+    public class UpdateTaskPriorityRequest
+    {
+        public string? Priority { get; set; }
     }
 
     public class MentionUserRequest

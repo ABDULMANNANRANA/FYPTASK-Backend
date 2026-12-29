@@ -109,6 +109,46 @@ public class TaskDependenciesController(
     }
 
     // --------------------------------------------------------
+    // GET /api/Task/{taskId}/dependency-history
+    // Links the system removed automatically (expired prerequisite).
+    // They no longer affect the task, but stay visible as history.
+    // --------------------------------------------------------
+
+    [HttpGet("{taskId:int}/dependency-history")]
+    public async Task<IActionResult> GetDependencyHistory(int taskId, CancellationToken ct)
+    {
+        var userId = CurrentUserId;
+        if (userId == null) return UnauthorizedResult();
+
+        var (task, error) = await LoadViewableTaskAsync(taskId, userId.Value, ct);
+        if (error != null) return error;
+
+        var data = await context.TaskDependencyLogs.AsNoTracking()
+            .Where(log => log.TaskId == taskId)
+            .OrderByDescending(log => log.CreatedAt)
+            .Take(50)
+            .Select(log => new
+            {
+                id = log.Id,
+                taskId = log.TaskId,
+                prerequisiteTaskId = log.DependsOnTaskId,
+                prerequisiteTitle = log.PrerequisiteTitle,
+                prerequisiteStatus = log.PrerequisiteStatus,
+                action = log.Action,
+                reason = log.Reason,
+                createdAt = log.CreatedAt,
+            })
+            .ToListAsync(ct);
+
+        return Ok(new
+        {
+            success = true,
+            message = "Dependency history loaded successfully.",
+            data
+        });
+    }
+
+    // --------------------------------------------------------
     // POST /api/Task/{taskId}/dependencies  (add)
     // --------------------------------------------------------
 
@@ -329,7 +369,13 @@ public class TaskDependenciesController(
                 .Where(t => groupId.HasValue
                     ? t.GroupId == groupId.Value
                     : t.GroupId == null && t.CreatedBy == userId.Value)
-                .Where(t => t.Status != "Cancelled" && t.Status != "Ignored")
+                // Expired tasks can never be completed, so they must never be
+                // offered as a prerequisite — the dependent task would stay
+                // blocked forever. Cancelled/Ignored are excluded for the same
+                // reason.
+                .Where(t => t.Status != "Cancelled"
+                         && t.Status != "Ignored"
+                         && t.Status != "Expired")
                 .Where(t => !excludeTaskId.HasValue || t.Id != excludeTaskId.Value)
                 .OrderBy(t => t.DueDate)
                 .ThenBy(t => t.Id)

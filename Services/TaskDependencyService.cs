@@ -201,8 +201,11 @@ public sealed class TaskDependencyService(TodoSmartAlertsContext context)
                 return ("Personal task dependencies can only link your own personal tasks.", 403);
             }
 
+            // Cancelled / Ignored / Expired tasks can never become Done, so a
+            // dependency on them would block the dependent task forever.
             if (string.Equals(prerequisite.Status, "Cancelled", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(prerequisite.Status, "Ignored", StringComparison.OrdinalIgnoreCase))
+                || string.Equals(prerequisite.Status, "Ignored", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(prerequisite.Status, "Expired", StringComparison.OrdinalIgnoreCase))
             {
                 return ($"\"{prerequisite.Title}\" is {prerequisite.Status} and cannot be added as a prerequisite.", 400);
             }

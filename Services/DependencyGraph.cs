@@ -102,8 +102,20 @@ public static class DependencyGraph
             return cached;
         }
 
-        if (!statusByTaskId.TryGetValue(taskId, out var status)
-            || !string.Equals(status, "Done", StringComparison.OrdinalIgnoreCase))
+        if (!statusByTaskId.TryGetValue(taskId, out var status))
+        {
+            memo[taskId] = false;
+            return false;
+        }
+
+        // -------- EXPIRED prerequisites are removed, not satisfied --------
+        // An expired prerequisite cannot stay linked: the link would block
+        // the dependent task forever. TaskExpiryService therefore DELETES
+        // such links (and records the removal in TaskDependencyLogs so it
+        // still shows in the task's dependency history). Expired is
+        // deliberately NOT treated as "satisfied" here — after the sweep
+        // there is simply no link left to consider.
+        if (!string.Equals(status, "Done", StringComparison.OrdinalIgnoreCase))
         {
             memo[taskId] = false;
             return false;

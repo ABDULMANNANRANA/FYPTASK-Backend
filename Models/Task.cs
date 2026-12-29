@@ -25,6 +25,24 @@ public partial class Task
 
     public string Status { get; set; } = null!;
 
+    /// <summary>
+    /// ============================================================
+    /// TASK PRIORITY  (per task, personal AND group)
+    /// ============================================================
+    /// Low | Medium | High. See <see cref="TaskPriorityOptions"/>.
+    ///
+    /// This is NOT the same thing as TaskPreference.Priority:
+    ///   * TaskPreference.Priority = one user's default value, private.
+    ///   * Task.Priority           = this task's own urgency, visible to
+    ///                               every member who can see the task
+    ///                               (group dashboard badge + High first).
+    ///
+    /// Existing rows get 'Medium' from the column default, so no
+    /// behaviour changes for tasks created before this feature.
+    /// Column added by database/TaskPriority.sql (no migration).
+    /// ============================================================
+    public string Priority { get; set; } = TaskPriorityOptions.Medium;
+
     public DateTime CreatedAt { get; set; }
 
     public DateTime UpdatedAt { get; set; }
@@ -85,4 +103,60 @@ public partial class Task
     // "Blocked" is never stored on the task — it is calculated
     // from these rows by TaskDependencyService.
     public virtual ICollection<TaskDependency> Dependencies { get; set; } = new List<TaskDependency>();
+}
+/// <summary>
+/// Allowed Task.Priority values + helpers.
+///
+/// Kept in one place so the API, the dashboards and the mobile client
+/// all agree on the same three strings and on the sort order
+/// (High first, then Medium, then Low).
+/// </summary>
+public static class TaskPriorityOptions
+{
+    public const string Low = "Low";
+    public const string Medium = "Medium";
+    public const string High = "High";
+
+    /// <summary>Display order used by dropdowns / selectors.</summary>
+    public static readonly string[] All = { Low, Medium, High };
+
+    /// <summary>
+    /// Case-insensitive, trimmed match against <see cref="All"/>.
+    /// Blank / null means "not provided" and yields Medium.
+    /// Returns false only when a non-blank value is not allowed.
+    /// </summary>
+    public static bool TryNormalize(string? value, out string normalized)
+    {
+        normalized = Medium;
+
+        if (string.IsNullOrWhiteSpace(value)) return true;
+
+        var trimmed = value.Trim();
+
+        foreach (var allowed in All)
+        {
+            if (string.Equals(allowed, trimmed, StringComparison.OrdinalIgnoreCase))
+            {
+                normalized = allowed;
+
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Sort weight: High = 3, Medium = 2, Low = 1 (anything else = 1).
+    /// Use it in the API response payload; SQL ordering is done with an
+    /// inline CASE in the query so EF can translate it.
+    /// </summary>
+    public static int Weight(string? value)
+    {
+        if (string.Equals(value, High, StringComparison.OrdinalIgnoreCase)) return 3;
+
+        if (string.Equals(value, Medium, StringComparison.OrdinalIgnoreCase)) return 2;
+
+        return 1;
+    }
 }
