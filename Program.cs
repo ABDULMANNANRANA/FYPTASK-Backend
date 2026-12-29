@@ -30,7 +30,12 @@ builder.WebHost.UseUrls("http://0.0.0.0:5000");
 // =====================================================
 // CONTROLLERS
 // =====================================================
-builder.Services.AddControllers();
+builder.Services.AddControllers()
+    .AddJsonOptions(options =>
+    {
+        // Every DateTime the API sends or reads is Pakistan time (+05:00).
+        options.JsonSerializerOptions.Converters.Add(new TODOLISTAPI.Services.Json.PakistanDateTimeJsonConverter());
+    });
 builder.Services.AddScoped<GroupArrivalService>();
 builder.Services.AddScoped<TaskRecurrenceService>();
 builder.Services.AddScoped<TaskDependencyService>();

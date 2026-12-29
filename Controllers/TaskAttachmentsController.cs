@@ -172,7 +172,7 @@ namespace TODOLISTAPI.Controllers
                     ContentType = validated.DetectedContentType,
                     FileSize = size,
                     FilePath = relativePath,
-                    UploadedAt = DateTime.Now
+                    UploadedAt = AppClock.Now
                 };
 
                 try

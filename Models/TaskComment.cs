@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using TODOLISTAPI.Services;
 
 namespace TODOLISTAPI.Models;
 
@@ -25,7 +26,7 @@ namespace TODOLISTAPI.Models;
 ///                  unambiguous — same choice as TaskAttachments)
 ///
 /// TIMESTAMPS
-///   CreatedAt / UpdatedAt are server local time (DateTime.Now),
+///   CreatedAt / UpdatedAt are server local time (AppClock.Now),
 ///   matching Tasks.CreatedAt / Notifications.SentAt, with the
 ///   column default (getdate()) as a safety net for rows written
 ///   outside EF. UpdatedAt stays NULL until the comment is edited.

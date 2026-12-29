@@ -391,7 +391,7 @@ namespace TODOLISTAPI.Migrations
                 b.Property<DateTime>("ForwardedAt")
                     .ValueGeneratedOnAdd()
                     .HasColumnType("datetime")
-                    .HasDefaultValueSql("(getdate())");
+                    .HasDefaultValueSql("(DATEADD(HOUR, 5, GETUTCDATE()))");
 
                 b.Property<int>("ForwardedBy")
                     .HasColumnType("int");
@@ -425,7 +425,7 @@ namespace TODOLISTAPI.Migrations
                 b.Property<DateTime>("AddedAt")
                     .ValueGeneratedOnAdd()
                     .HasColumnType("datetime")
-                    .HasDefaultValueSql("(getdate())");
+                    .HasDefaultValueSql("(DATEADD(HOUR, 5, GETUTCDATE()))");
 
                 b.Property<int?>("AddedBy")
                     .HasColumnType("int");
@@ -487,7 +487,7 @@ namespace TODOLISTAPI.Migrations
                 b.Property<DateTime>("CreatedAt")
                     .ValueGeneratedOnAdd()
                     .HasColumnType("datetime")
-                    .HasDefaultValueSql("(getdate())");
+                    .HasDefaultValueSql("(DATEADD(HOUR, 5, GETUTCDATE()))");
 
                 b.Property<int>("CreatedBy")
                     .HasColumnType("int");
@@ -530,7 +530,7 @@ namespace TODOLISTAPI.Migrations
                 b.Property<DateTime>("SentAt")
                     .ValueGeneratedOnAdd()
                     .HasColumnType("datetime")
-                    .HasDefaultValueSql("(getdate())");
+                    .HasDefaultValueSql("(DATEADD(HOUR, 5, GETUTCDATE()))");
 
                 b.Property<int?>("TaskId")
                     .HasColumnType("int");
@@ -569,7 +569,7 @@ namespace TODOLISTAPI.Migrations
                 b.Property<DateTime>("AddedAt")
                     .ValueGeneratedOnAdd()
                     .HasColumnType("datetime")
-                    .HasDefaultValueSql("(getdate())");
+                    .HasDefaultValueSql("(DATEADD(HOUR, 5, GETUTCDATE()))");
 
                 b.Property<int?>("ContactUserId")
                     .HasColumnType("int");
@@ -616,7 +616,7 @@ namespace TODOLISTAPI.Migrations
                 b.Property<DateTime>("SnoozedAt")
                     .ValueGeneratedOnAdd()
                     .HasColumnType("datetime")
-                    .HasDefaultValueSql("(getdate())");
+                    .HasDefaultValueSql("(DATEADD(HOUR, 5, GETUTCDATE()))");
 
                 b.Property<int>("TaskId")
                     .HasColumnType("int");
@@ -659,7 +659,7 @@ namespace TODOLISTAPI.Migrations
                 b.Property<DateTime>("CreatedAt")
                     .ValueGeneratedOnAdd()
                     .HasColumnType("datetime")
-                    .HasDefaultValueSql("(getdate())");
+                    .HasDefaultValueSql("(DATEADD(HOUR, 5, GETUTCDATE()))");
 
                 b.Property<int>("CreatedBy")
                     .HasColumnType("int");
@@ -738,7 +738,7 @@ namespace TODOLISTAPI.Migrations
                 b.Property<DateTime>("UpdatedAt")
                     .ValueGeneratedOnAdd()
                     .HasColumnType("datetime")
-                    .HasDefaultValueSql("(getdate())");
+                    .HasDefaultValueSql("(DATEADD(HOUR, 5, GETUTCDATE()))");
 
                 b.HasKey("Id")
                     .HasName("PK__Tasks__3214EC07FA8CA435");
@@ -937,7 +937,7 @@ namespace TODOLISTAPI.Migrations
                 b.Property<DateTime>("UploadedAt")
                     .ValueGeneratedOnAdd()
                     .HasColumnType("datetime")
-                    .HasDefaultValueSql("(getdate())");
+                    .HasDefaultValueSql("(DATEADD(HOUR, 5, GETUTCDATE()))");
 
                 b.Property<int>("UploadedBy")
                     .HasColumnType("int");
@@ -975,7 +975,7 @@ namespace TODOLISTAPI.Migrations
                 b.Property<DateTime>("CreatedAt")
                     .ValueGeneratedOnAdd()
                     .HasColumnType("datetime")
-                    .HasDefaultValueSql("(getdate())");
+                    .HasDefaultValueSql("(DATEADD(HOUR, 5, GETUTCDATE()))");
 
                 b.Property<int>("TaskId")
                     .HasColumnType("int");
@@ -1121,7 +1121,7 @@ namespace TODOLISTAPI.Migrations
                 b.Property<DateTime>("MentionedAt")
                     .ValueGeneratedOnAdd()
                     .HasColumnType("datetime")
-                    .HasDefaultValueSql("(getdate())");
+                    .HasDefaultValueSql("(DATEADD(HOUR, 5, GETUTCDATE()))");
 
                 b.Property<int>("MentionedBy")
                     .HasColumnType("int");
@@ -1159,7 +1159,7 @@ namespace TODOLISTAPI.Migrations
                 b.Property<DateTime>("CreatedAt")
                     .ValueGeneratedOnAdd()
                     .HasColumnType("datetime")
-                    .HasDefaultValueSql("(getdate())");
+                    .HasDefaultValueSql("(DATEADD(HOUR, 5, GETUTCDATE()))");
 
                 b.Property<int>("CreatedBy")
                     .HasColumnType("int");
@@ -1235,7 +1235,7 @@ namespace TODOLISTAPI.Migrations
                 b.Property<DateTime>("UpdatedAt")
                     .ValueGeneratedOnAdd()
                     .HasColumnType("datetime")
-                    .HasDefaultValueSql("(getdate())");
+                    .HasDefaultValueSql("(DATEADD(HOUR, 5, GETUTCDATE()))");
 
                 b.HasKey("Id")
                     .HasName("PK_TaskRecurrences");
@@ -1318,7 +1318,7 @@ namespace TODOLISTAPI.Migrations
                 b.Property<DateTime>("RespondedAt")
                     .ValueGeneratedOnAdd()
                     .HasColumnType("datetime")
-                    .HasDefaultValueSql("(getdate())");
+                    .HasDefaultValueSql("(DATEADD(HOUR, 5, GETUTCDATE()))");
 
                 b.Property<string>("Response")
                     .IsRequired()
@@ -1354,7 +1354,7 @@ namespace TODOLISTAPI.Migrations
                 b.Property<DateTime?>("CreatedAt")
                     .ValueGeneratedOnAdd()
                     .HasColumnType("datetime")
-                    .HasDefaultValueSql("(getdate())");
+                    .HasDefaultValueSql("(DATEADD(HOUR, 5, GETUTCDATE()))");
 
                 b.Property<string>("Email")
                     .IsRequired()
@@ -1428,7 +1428,7 @@ namespace TODOLISTAPI.Migrations
                 b.Property<DateTime>("UpdatedAt")
                     .ValueGeneratedOnAdd()
                     .HasColumnType("datetime")
-                    .HasDefaultValueSql("(getdate())");
+                    .HasDefaultValueSql("(DATEADD(HOUR, 5, GETUTCDATE()))");
 
                 b.Property<int>("UserId")
                     .HasColumnType("int");
@@ -1466,7 +1466,7 @@ namespace TODOLISTAPI.Migrations
                 b.Property<DateTime>("UpdatedAt")
                     .ValueGeneratedOnAdd()
                     .HasColumnType("datetime")
-                    .HasDefaultValueSql("(getdate())");
+                    .HasDefaultValueSql("(DATEADD(HOUR, 5, GETUTCDATE()))");
 
                 b.Property<int>("UserId")
                     .HasColumnType("int");

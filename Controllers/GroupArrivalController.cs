@@ -208,12 +208,12 @@ namespace TODOLISTAPI.Controllers
 
             if (!canView && task.GroupId != null)
             {
-                var utcNow = TemporaryMembers.NowUtc();
+                var nowPkt = AppClock.Now;
 
                 canView = await db.GroupMembers
                     .AsNoTracking()
                     .Where(m => m.GroupId == task.GroupId.Value && m.UserId == userId)
-                    .WhereLive(utcNow)
+                    .WhereLive(nowPkt)
                     .AnyAsync(cancellationToken);
             }
 
@@ -325,7 +325,7 @@ namespace TODOLISTAPI.Controllers
                     StringComparison.OrdinalIgnoreCase))
             {
                 task.GroupArrivalStatus = GroupArrival.Cancelled;
-                task.UpdatedAt = DateTime.Now;
+                task.UpdatedAt = AppClock.Now;
 
                 await db.TaskDemoTrips.Where(d => d.TaskId == taskId)
                     .ExecuteUpdateAsync(s => s.SetProperty(d => d.IsRunning, false), cancellationToken);
@@ -411,7 +411,7 @@ namespace TODOLISTAPI.Controllers
             if (run?.ArrivalNotified == true)
                 return Conflict(new { success = false, message = "This demo cycle is complete. Ask the task creator to reset the demo before starting another cycle." });
 
-            var now = DateTime.UtcNow;
+            var now = AppClock.Now;
             if (run == null)
             {
                 run = new TaskDemoTrip { TaskId = taskId, StartedAt = now };
@@ -469,7 +469,7 @@ namespace TODOLISTAPI.Controllers
             if (run.ArrivalNotified)
                 return Conflict(new { success = false, message = "This demo cycle is complete. Ask the task creator to reset it." });
 
-            var now = DateTime.UtcNow;
+            var now = AppClock.Now;
             if (!member.HasArrived)
             {
                 var latitude = (double)member.Latitude + (((double)task.Latitude.Value - (double)member.Latitude) * 0.55);
@@ -517,7 +517,7 @@ namespace TODOLISTAPI.Controllers
                         Type = "DemoGroupArrived",
                         Message = $"DEMO: {arrivedMembers} have arrived at {task.DestinationName ?? task.Title}. All required members are here — you can now mark the task Done.",
                         IsRead = false,
-                        SentAt = DateTime.Now
+                        SentAt = AppClock.Now
                     });
                     await db.SaveChangesAsync(ct);
                     notified = true;
@@ -571,7 +571,7 @@ namespace TODOLISTAPI.Controllers
             {
                 run.IsRunning = false;
                 run.ArrivalNotified = false;
-                run.StartedAt = DateTime.UtcNow;
+                run.StartedAt = AppClock.Now;
                 run.CompletedAt = null;
                 await db.SaveChangesAsync(ct);
             }

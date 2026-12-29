@@ -100,7 +100,7 @@ public sealed class TaskDependencyService(TodoSmartAlertsContext context)
     public Task<bool> IsLiveGroupMemberAsync(int groupId, int userId, CancellationToken ct = default)
         => context.GroupMembers.AsNoTracking()
             .Where(m => m.GroupId == groupId && m.UserId == userId)
-            .WhereLive(TemporaryMembers.NowUtc())
+            .WhereLive(AppClock.Now)
             .AnyAsync(ct);
 
     /// <summary>
@@ -401,7 +401,7 @@ public sealed class TaskDependencyService(TodoSmartAlertsContext context)
             .Where(t => dependentIds.Contains(t.Id))
             .ToListAsync(ct);
         var infos = await GetInfosAsync(dependents.Select(t => t.Id).ToList(), false, ct);
-        var now = DateTime.Now;
+        var now = AppClock.Now;
 
         foreach (var dependent in dependents)
         {

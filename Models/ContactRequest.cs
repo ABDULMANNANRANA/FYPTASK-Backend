@@ -1,4 +1,5 @@
 namespace TODOLISTAPI.Models;
+using TODOLISTAPI.Services;
 
 // One reusable row per unordered pair; Version invalidates stale accept/reject/cancel actions.
 public class ContactRequest
@@ -11,6 +12,6 @@ public class ContactRequest
     public string? SenderAlias { get; set; }
     public string Status { get; set; } = "Pending";
     public Guid Version { get; set; } = Guid.NewGuid();
-    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
-    public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime CreatedAt { get; set; } = AppClock.Now;
+    public DateTime UpdatedAt { get; set; } = AppClock.Now;
 }

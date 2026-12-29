@@ -14,22 +14,19 @@ namespace TODOLISTAPI.Services;
 
 /// <summary>
 /// ============================================================
-/// CLOCK CUTOVER CHECK
+/// CLOCK CUTOVER CHECK (Pakistan time)
 /// ============================================================
 ///
-/// The build now stores instants in UTC (Services/AppClock.cs). A database
-/// that was written by the previous build still holds PKT wall-clock values,
-/// and the failure mode is nasty: assignment offers look five hours from
-/// their deadline, attendance sessions look five hours from opening, and
-/// nothing throws. Silent wrongness is worse than a crash.
+/// The application stores and reads every timestamp as PAKISTAN time
+/// (Services/AppClock.cs). A database that was converted to UTC by the
+/// earlier UTC cutover script holds UTC values in the same columns, and
+/// those would appear five hours behind everywhere.
 ///
-/// This check runs once at startup, looks for the marker row that
-/// database/migrations/20261227090000_ConvertLocalTimestampsToUtc.sql
-/// writes into __EFMigrationsHistory, and logs ONE loud warning if the
-/// conversion has not been applied. It never throws, never blocks startup
-/// and never modifies data — a brand-new database is empty, so "no marker,
-/// no rows" is a perfectly valid state and is detected and ignored.
+/// This check runs once at startup and logs ONE warning if that UTC
+/// conversion marker is present. It never throws, never blocks startup
+/// and never modifies data.
 /// ============================================================
+/// </summary>
 public sealed class ClockCutoverCheck(
     IServiceScopeFactory scopeFactory,
     ILogger<ClockCutoverCheck> logger) : BackgroundService
@@ -72,23 +69,20 @@ public sealed class ClockCutoverCheck(
                     MarkerId)
                 .FirstOrDefaultAsync(stoppingToken);
 
-            if (applied > 0)
+            if (applied == 0)
             {
-                logger.LogInformation(
-                    "Clock cutover verified: legacy timestamps were converted to UTC.");
+                logger.LogInformation("Clock check: database timestamps are Pakistan time.");
                 return;
             }
 
+            // Marker present = this database was converted to UTC earlier.
+            // Pakistan time is the rule now, so such rows need reverting.
             logger.LogWarning(
-                "================ CLOCK CUTOVER NOT APPLIED ================\n" +
-                "This database still contains timestamps written in the server's LOCAL time, " +
-                "but the API now reads and writes UTC.\n" +
-                "Until the conversion runs, assignment deadlines, attendance windows and " +
-                "temporary-member expiry will be off by the server's UTC offset.\n" +
-                "FIX: stop the API and run\n" +
-                "     database/migrations/20261227090000_ConvertLocalTimestampsToUtc.sql\n" +
-                "See docs/DATETIME_AUDIT.md for the full classification.\n" +
-                "===========================================================");
+                "================ UTC-CONVERTED DATABASE ================\n" +
+                "The UTC cutover marker is present, but the API now uses PAKISTAN time (+05:00).\n" +
+                "Timestamps written under the UTC build are five hours behind.\n" +
+                "Review the revert steps in docs/PAKISTAN_TIME.md before using this database.\n" +
+                "=========================================================");
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {

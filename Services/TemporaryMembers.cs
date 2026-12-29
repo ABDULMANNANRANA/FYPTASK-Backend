@@ -26,22 +26,19 @@ public static class TemporaryMembers
     /// <summary>Upper bound for a phone, matching GroupMembers.Phone (20).</summary>
     public const int PhoneMaxLength = 20;
 
-    /// <summary>Exactly one batch of "now"; UTC, once per request.</summary>
-    public static DateTime NowUtc() => DateTime.UtcNow;
-
     /// <summary>
     /// The instant a member added right now would expire.
-    /// DateTime.UtcNow.Add(Window), truncated to whole seconds so the
+    /// AppClock.Now.Add(Window), truncated to whole seconds so the
     /// value round-trips identically through SQL Server's datetime, JSON
     /// and the phone's clock.
     /// </summary>
     public static DateTime ExpiryForNow()
     {
-        var expiry = DateTime.UtcNow.Add(Window);
+        var expiry = AppClock.Now.Add(Window);
         return new DateTime(
             expiry.Year, expiry.Month, expiry.Day,
             expiry.Hour, expiry.Minute, expiry.Second,
-            DateTimeKind.Utc);
+            DateTimeKind.Unspecified);
     }
 
     /// <summary>
@@ -49,8 +46,8 @@ public static class TemporaryMembers
     /// A permanent member (IsTemporary == false) is always live.
     /// A temporary member is live only while ExpiresAtUtc is in the future.
     /// </summary>
-    public static bool IsLive(bool isTemporary, DateTime? expiresAtUtc, DateTime utcNow) =>
-        !isTemporary || (expiresAtUtc.HasValue && expiresAtUtc.Value > utcNow);
+    public static bool IsLive(bool isTemporary, DateTime? expiresAtUtc, DateTime nowPkt) =>
+        !isTemporary || (expiresAtUtc.HasValue && expiresAtUtc.Value > nowPkt);
 
     /// <summary>
     /// Same rule, expressed so EF Core can translate it into SQL. Use this
@@ -58,22 +55,22 @@ public static class TemporaryMembers
     /// instead of in memory.
     /// </summary>
     public static IQueryable<Models.GroupMember> WhereLive(
-        this IQueryable<Models.GroupMember> query, DateTime utcNow) =>
+        this IQueryable<Models.GroupMember> query, DateTime nowPkt) =>
         query.Where(m => !m.IsTemporary
-                         || (m.ExpiresAtUtc != null && m.ExpiresAtUtc > utcNow));
+                         || (m.ExpiresAtUtc != null && m.ExpiresAtUtc > nowPkt));
 
     /// <summary>
     /// Whole hours left, rounded up — "expires in 24h", "in 1h".
     /// Returns null for a permanent member.
     /// </summary>
-    public static int? HoursRemaining(bool isTemporary, DateTime? expiresAtUtc, DateTime utcNow)
+    public static int? HoursRemaining(bool isTemporary, DateTime? expiresAtUtc, DateTime nowPkt)
     {
         if (!isTemporary || !expiresAtUtc.HasValue)
         {
             return null;
         }
 
-        var remaining = expiresAtUtc.Value - utcNow;
+        var remaining = expiresAtUtc.Value - nowPkt;
 
         return remaining <= TimeSpan.Zero
             ? 0

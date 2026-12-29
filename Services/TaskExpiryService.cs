@@ -18,7 +18,7 @@ namespace TODOLISTAPI.Services;
 ///
 /// TIMEZONE:
 ///   Matches the rest of this API (DueDate is DateOnly, DueTime is TimeOnly,
-///   CreatedAt/UpdatedAt use DateTime.Now — local wall-clock time).
+///   CreatedAt/UpdatedAt use AppClock.Now — local wall-clock time).
 /// </summary>
 public sealed class TaskExpiryService(
     IServiceScopeFactory scopeFactory,
@@ -90,7 +90,7 @@ public sealed class TaskExpiryService(
         var db = scope.ServiceProvider.GetRequiredService<TodoSmartAlertsContext>();
         var recurrenceService = scope.ServiceProvider.GetRequiredService<TaskRecurrenceService>();
 
-        var now = DateTime.Now;
+        var now = AppClock.Now;
         var today = DateOnly.FromDateTime(now);
 
         // Fetch only incomplete tasks that have a DueDate.
@@ -271,7 +271,7 @@ public sealed class TaskExpiryService(
         // ---- 2. keep the history (best effort, never blocks the app) ----
         try
         {
-            var now = DateTime.Now;
+            var now = AppClock.Now;
 
             db.TaskDependencyLogs.AddRange(expiredLinks.Select(x => new TaskDependencyLog
             {

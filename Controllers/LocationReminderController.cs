@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using System.Security.Claims;
 using TODOLISTAPI.Models;
+using TODOLISTAPI.Services;
 
 namespace TODOLISTAPI.Controllers
 {
@@ -320,7 +321,7 @@ namespace TODOLISTAPI.Controllers
                 // deduped over a 5 minute window so GPS jitter at the
                 // boundary cannot flood the inbox.
                 // =====================================================
-                DateTime windowStart = DateTime.Now.AddMinutes(-5);
+                DateTime windowStart = AppClock.Now.AddMinutes(-5);
 
                 bool recentArrivalLogged =
                     await _context.Notifications.AnyAsync(n =>
@@ -348,7 +349,7 @@ namespace TODOLISTAPI.Controllers
                             $"You arrived {placeDistance} from the place saved for " +
                             $"\"{task.Title}\".",
                         IsRead = false,
-                        SentAt = DateTime.Now
+                        SentAt = AppClock.Now
                     });
 
                     await _context.SaveChangesAsync();
@@ -367,7 +368,7 @@ namespace TODOLISTAPI.Controllers
                             latitude = request.Latitude,
                             longitude = request.Longitude,
                             distanceMeters = request.DistanceMeters,
-                            arrivedAt = DateTime.Now
+                            arrivedAt = AppClock.Now
                         }
                     }
                 });
@@ -506,13 +507,13 @@ namespace TODOLISTAPI.Controllers
                 }
 
                 DateTime wakeTime =
-                    DateTime.Now.AddMinutes(request.MinutesToSnooze);
+                    AppClock.Now.AddMinutes(request.MinutesToSnooze);
 
                 var snoozeLog = new SnoozeLog
                 {
                     TaskId = task.Id,
                     UserId = userId.Value,
-                    SnoozedAt = DateTime.Now,
+                    SnoozedAt = AppClock.Now,
                     WakeAt = wakeTime
                 };
 

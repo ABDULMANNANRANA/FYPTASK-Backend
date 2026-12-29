@@ -22,8 +22,8 @@ namespace TODOLISTAPI.Services;
 //    not to make the feature correct.
 //
 // 2. UTC ONLY.
-//    ExpiresAtUtc is compared against DateTime.UtcNow — never
-//    DateTime.Now. The rest of this schema stores local time,
+//    ExpiresAtUtc is compared against AppClock.Now — never
+//    AppClock.Now. The rest of this schema stores local time,
 //    so this file deliberately does not follow that
 //    convention. Mixing the two shifts every countdown by the
 //    server's UTC offset.
@@ -118,12 +118,12 @@ public sealed class TemporaryMemberSweeper(
         using var scope = scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<TodoSmartAlertsContext>();
 
-        var utcNow = DateTime.UtcNow;
+        var nowPkt = AppClock.Now;
 
         // Capture only the scalars the sweep needs, then work from those.
         var expired = await db.GroupMembers
             .AsNoTracking()
-            .Where(m => m.IsTemporary && m.ExpiresAtUtc != null && m.ExpiresAtUtc <= utcNow)
+            .Where(m => m.IsTemporary && m.ExpiresAtUtc != null && m.ExpiresAtUtc <= nowPkt)
             .OrderBy(m => m.ExpiresAtUtc)
             .Take(BatchSize)
             .Select(m => new
@@ -165,7 +165,7 @@ public sealed class TemporaryMemberSweeper(
                     .ExecuteUpdateAsync(
                         setters => setters
                             .SetProperty(t => t.AssignedTo, (int?)null)
-                            .SetProperty(t => t.UpdatedAt, DateTime.Now),
+                            .SetProperty(t => t.UpdatedAt, AppClock.Now),
                         cancellationToken);
             }
 
@@ -176,7 +176,7 @@ public sealed class TemporaryMemberSweeper(
                 .Where(m => expiredIds.Contains(m.Id)
                             && m.IsTemporary
                             && m.ExpiresAtUtc != null
-                            && m.ExpiresAtUtc <= utcNow)
+                            && m.ExpiresAtUtc <= nowPkt)
                 .ExecuteDeleteAsync(cancellationToken);
 
             await transaction.CommitAsync(cancellationToken);
@@ -184,9 +184,9 @@ public sealed class TemporaryMemberSweeper(
             if (removed > 0)
             {
                 logger.LogInformation(
-                    "Temporary membership sweep removed {Removed} expired member(s) at {UtcNow:o} UTC.",
+                    "Temporary membership sweep removed {Removed} expired member(s) at {Now:o} (PKT).",
                     removed,
-                    utcNow);
+                    nowPkt);
             }
 
             return removed;

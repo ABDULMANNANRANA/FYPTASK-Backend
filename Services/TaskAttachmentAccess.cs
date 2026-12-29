@@ -153,12 +153,12 @@ public sealed class TaskAttachmentAccess
             return true;
         }
 
-        var utcNow = TemporaryMembers.NowUtc();
+        var nowPkt = AppClock.Now;
 
         return await _context.GroupMembers
             .AsNoTracking()
             .Where(m => m.GroupId == groupId && m.UserId == userId)
-            .WhereLive(utcNow)
+            .WhereLive(nowPkt)
             .AnyAsync(cancellationToken);
     }
 }

@@ -112,7 +112,7 @@ public partial class TodoSmartAlertsContext : DbContext
             entity.HasKey(e => e.Id).HasName("PK__Forwarde__3214EC075A61EDB1");
 
             entity.Property(e => e.ForwardedAt)
-                .HasDefaultValueSql("(getdate())")
+                .HasDefaultValueSql("(DATEADD(HOUR, 5, GETUTCDATE()))")
                 .HasColumnType("datetime");
 
             entity.HasOne(d => d.ForwardedByNavigation).WithMany(p => p.ForwardedTaskForwardedByNavigations)
@@ -136,7 +136,7 @@ public partial class TodoSmartAlertsContext : DbContext
         //    entity.HasKey(e => e.Id).HasName("PK__GroupMem__3214EC0784E9E556");
 
         //    entity.Property(e => e.AddedAt)
-        //        .HasDefaultValueSql("(getdate())")
+        //        .HasDefaultValueSql("(DATEADD(HOUR, 5, GETUTCDATE()))")
         //        .HasColumnType("datetime");
         //    entity.Property(e => e.Name)
         //        .HasMaxLength(150)
@@ -163,7 +163,7 @@ public partial class TodoSmartAlertsContext : DbContext
             entity.HasKey(e => e.Id).HasName("PK__GroupMem__3214EC0784E9E556");
 
             entity.Property(e => e.AddedAt)
-                .HasDefaultValueSql("(getdate())")
+                .HasDefaultValueSql("(DATEADD(HOUR, 5, GETUTCDATE()))")
                 .HasColumnType("datetime");
             entity.Property(e => e.Name)
                 .HasMaxLength(150)
@@ -214,7 +214,7 @@ public partial class TodoSmartAlertsContext : DbContext
             entity.ToTable("GroupsUser");
 
             entity.Property(e => e.CreatedAt)
-                .HasDefaultValueSql("(getdate())")
+                .HasDefaultValueSql("(DATEADD(HOUR, 5, GETUTCDATE()))")
                 .HasColumnType("datetime");
             entity.Property(e => e.Name)
                 .HasMaxLength(150)
@@ -232,7 +232,7 @@ public partial class TodoSmartAlertsContext : DbContext
 
             entity.Property(e => e.Message).IsUnicode(false);
             entity.Property(e => e.SentAt)
-                .HasDefaultValueSql("(getdate())")
+                .HasDefaultValueSql("(DATEADD(HOUR, 5, GETUTCDATE()))")
                 .HasColumnType("datetime");
             entity.Property(e => e.Type)
                 .HasMaxLength(30)
@@ -287,7 +287,7 @@ public partial class TodoSmartAlertsContext : DbContext
                 .HasMaxLength(400)
                 .IsUnicode(false);
             entity.Property(e => e.CreatedAt)
-                .HasDefaultValueSql("(getdate())")
+                .HasDefaultValueSql("(DATEADD(HOUR, 5, GETUTCDATE()))")
                 .HasColumnType("datetime");
 
             entity.HasIndex(e => e.TaskId);
@@ -298,7 +298,7 @@ public partial class TodoSmartAlertsContext : DbContext
             entity.HasKey(e => e.Id).HasName("PK__SnoozeLo__3214EC07D8C584B4");
 
             entity.Property(e => e.SnoozedAt)
-                .HasDefaultValueSql("(getdate())")
+                .HasDefaultValueSql("(DATEADD(HOUR, 5, GETUTCDATE()))")
                 .HasColumnType("datetime");
             entity.Property(e => e.WakeAt).HasColumnType("datetime");
 
@@ -319,7 +319,7 @@ public partial class TodoSmartAlertsContext : DbContext
             entity.ToTable(tb => tb.HasTrigger("trg_Tasks_UpdatedAt"));
 
             entity.Property(e => e.CreatedAt)
-                .HasDefaultValueSql("(getdate())")
+                .HasDefaultValueSql("(DATEADD(HOUR, 5, GETUTCDATE()))")
                 .HasColumnType("datetime");
             entity.Property(e => e.Description).IsUnicode(false);
             entity.Property(e => e.GeofenceEnabled).HasDefaultValue(true);
@@ -340,7 +340,7 @@ public partial class TodoSmartAlertsContext : DbContext
                 .HasMaxLength(300)
                 .IsUnicode(false);
             entity.Property(e => e.UpdatedAt)
-                .HasDefaultValueSql("(getdate())")
+                .HasDefaultValueSql("(DATEADD(HOUR, 5, GETUTCDATE()))")
                 .HasColumnType("datetime");
 
             // -------- TASK PRIORITY (personal AND group tasks) --------
@@ -413,10 +413,10 @@ public partial class TodoSmartAlertsContext : DbContext
             entity.Property(e => e.IsActive).HasDefaultValue(true);
 
             entity.Property(e => e.CreatedAt)
-                .HasDefaultValueSql("(getdate())")
+                .HasDefaultValueSql("(DATEADD(HOUR, 5, GETUTCDATE()))")
                 .HasColumnType("datetime");
             entity.Property(e => e.UpdatedAt)
-                .HasDefaultValueSql("(getdate())")
+                .HasDefaultValueSql("(DATEADD(HOUR, 5, GETUTCDATE()))")
                 .HasColumnType("datetime");
             entity.Property(e => e.StoppedAt).HasColumnType("datetime");
 
@@ -448,7 +448,7 @@ public partial class TodoSmartAlertsContext : DbContext
             entity.HasIndex(e => new { e.TaskId, e.MentionedUserId }, "UQ_TaskMention").IsUnique();
 
             entity.Property(e => e.MentionedAt)
-                .HasDefaultValueSql("(getdate())")
+                .HasDefaultValueSql("(DATEADD(HOUR, 5, GETUTCDATE()))")
                 .HasColumnType("datetime");
 
             entity.HasOne(d => d.MentionedByNavigation).WithMany(p => p.TaskMentionMentionedByNavigations)
@@ -473,7 +473,7 @@ public partial class TodoSmartAlertsContext : DbContext
             entity.HasIndex(e => new { e.TaskId, e.UserId }, "UQ_TaskResponses").IsUnique();
 
             entity.Property(e => e.RespondedAt)
-                .HasDefaultValueSql("(getdate())")
+                .HasDefaultValueSql("(DATEADD(HOUR, 5, GETUTCDATE()))")
                 .HasColumnType("datetime");
             entity.Property(e => e.Response)
                 .HasMaxLength(20)
@@ -496,7 +496,7 @@ public partial class TodoSmartAlertsContext : DbContext
             entity.HasIndex(e => e.Email, "UQ__Users__A9D10534AF9C5684").IsUnique();
 
             entity.Property(e => e.CreatedAt)
-                .HasDefaultValueSql("(getdate())")
+                .HasDefaultValueSql("(DATEADD(HOUR, 5, GETUTCDATE()))")
                 .HasColumnType("datetime");
             entity.Property(e => e.Email)
                 .HasMaxLength(200)
@@ -560,7 +560,7 @@ public partial class TodoSmartAlertsContext : DbContext
                 .HasDatabaseName("UX_PersonalContacts_UserId_Phone");
 
             entity.Property(e => e.AddedAt)
-                .HasDefaultValueSql("(getdate())")
+                .HasDefaultValueSql("(DATEADD(HOUR, 5, GETUTCDATE()))")
                 .HasColumnType("datetime");
 
             entity.Property(e => e.Name)
@@ -588,7 +588,7 @@ public partial class TodoSmartAlertsContext : DbContext
             entity.Property(e => e.Latitude).HasColumnType("decimal(10, 7)");
             entity.Property(e => e.Longitude).HasColumnType("decimal(10, 7)");
             entity.Property(e => e.UpdatedAt)
-                .HasDefaultValueSql("(getdate())")
+                .HasDefaultValueSql("(DATEADD(HOUR, 5, GETUTCDATE()))")
                 .HasColumnType("datetime");
 
             entity.HasOne(d => d.User).WithOne(p => p.UserLocation)
@@ -605,7 +605,7 @@ public partial class TodoSmartAlertsContext : DbContext
             entity.Property(e => e.NotificationEnabled).HasDefaultValue(true);
             entity.Property(e => e.SnoozeMinutes).HasDefaultValue(5);
             entity.Property(e => e.UpdatedAt)
-                .HasDefaultValueSql("(getdate())")
+                .HasDefaultValueSql("(DATEADD(HOUR, 5, GETUTCDATE()))")
                 .HasColumnType("datetime");
 
             entity.HasOne(d => d.User).WithOne(p => p.UserSetting)
@@ -732,7 +732,7 @@ public partial class TodoSmartAlertsContext : DbContext
 
             entity.Property(e => e.UploadedAt)
                 .HasColumnType("datetime")
-                .HasDefaultValueSql("(getdate())");
+                .HasDefaultValueSql("(DATEADD(HOUR, 5, GETUTCDATE()))");
 
             entity.HasIndex(e => new { e.TaskId, e.UploadedAt })
                 .HasDatabaseName("IX_TaskAttachments_Task_UploadedAt");
@@ -789,7 +789,7 @@ public partial class TodoSmartAlertsContext : DbContext
 
             entity.Property(e => e.CreatedAt)
                 .HasColumnType("datetime")
-                .HasDefaultValueSql("(getdate())");
+                .HasDefaultValueSql("(DATEADD(HOUR, 5, GETUTCDATE()))");
 
             entity.Property(e => e.UpdatedAt)
                 .HasColumnType("datetime");

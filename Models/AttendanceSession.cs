@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using TODOLISTAPI.Services;
 
 namespace TODOLISTAPI.Models;
 
@@ -24,9 +25,9 @@ namespace TODOLISTAPI.Models;
 ///     computed from the client's UTC offset at create time (falling
 ///     back to the server offset). ALL server-side comparisons
 ///     (check-in window, late/early decisions, finalisation) use
-///     these, against DateTime.UtcNow. Mixing wall-clock and UTC in
+///     these, against AppClock.Now. Mixing wall-clock and UTC in
 ///     one comparison is the classic attendance bug; there is one
-///     place that converts (AttendanceService.ToUtcWindow).
+///     place that converts (AttendanceService.ToPktWindow).
 ///
 /// STATUS (stored, lifecycle only — per-member outcomes live on
 /// AttendanceRecord.AttendanceStatus):

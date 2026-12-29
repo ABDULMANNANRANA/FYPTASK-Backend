@@ -82,7 +82,7 @@ namespace TODOLISTAPI.Controllers
         // Creator OR live member. Used by every authorisation check so
         // an expired guest silently loses access.
         // ============================================================
-        private IQueryable<int> AccessibleGroupIds(int userId, DateTime utcNow)
+        private IQueryable<int> AccessibleGroupIds(int userId, DateTime nowPkt)
         {
             return _context.GroupsUsers
                 .Where(g =>
@@ -90,7 +90,7 @@ namespace TODOLISTAPI.Controllers
                     g.GroupMembers.Any(m =>
                         m.UserId == userId &&
                         (!m.IsTemporary ||
-                         (m.ExpiresAtUtc != null && m.ExpiresAtUtc > utcNow))))
+                         (m.ExpiresAtUtc != null && m.ExpiresAtUtc > nowPkt))))
                 .Select(g => g.Id);
         }
 
@@ -108,11 +108,11 @@ namespace TODOLISTAPI.Controllers
         {
             if (groupId.HasValue)
             {
-                var utcNow = TemporaryMembers.NowUtc();
+                var nowPkt = AppClock.Now;
 
                 var memberIds = await _context.GroupMembers
                     .Where(m => m.GroupId == groupId.Value && m.UserId != null)
-                    .WhereLive(utcNow)
+                    .WhereLive(nowPkt)
                     .Select(m => m.UserId!.Value)
                     .Distinct()
                     .ToListAsync(cancellationToken);
@@ -145,7 +145,7 @@ namespace TODOLISTAPI.Controllers
                 Type = type,
                 Message = message,
                 IsRead = false,
-                SentAt = DateTime.Now
+                SentAt = AppClock.Now
             });
         }
 
@@ -214,12 +214,12 @@ namespace TODOLISTAPI.Controllers
                     });
                 }
 
-                var utcNow = TemporaryMembers.NowUtc();
+                var nowPkt = AppClock.Now;
 
                 bool canAddMembers = group.CreatedBy == loggedInUserId ||
                     await _context.GroupMembers
                         .Where(x => x.GroupId == groupId && x.UserId == loggedInUserId)
-                        .WhereLive(utcNow)
+                        .WhereLive(nowPkt)
                         .AnyAsync();
 
                 if (!canAddMembers)
@@ -232,7 +232,7 @@ namespace TODOLISTAPI.Controllers
                 // sweeper has not reclaimed the row yet.
                 int currentMemberCount = await _context.GroupMembers
                     .Where(x => x.GroupId == groupId)
-                    .WhereLive(utcNow)
+                    .WhereLive(nowPkt)
                     .CountAsync();
 
                 if (currentMemberCount >= MaxGroupMembers)
@@ -275,7 +275,7 @@ namespace TODOLISTAPI.Controllers
 
                     bool alreadyMember = await _context.GroupMembers
                         .Where(x => x.GroupId == groupId)
-                        .WhereLive(utcNow)
+                        .WhereLive(nowPkt)
                         .AnyAsync(x => x.UserId == model.UserId.Value);
 
                     if (alreadyMember)
@@ -293,7 +293,7 @@ namespace TODOLISTAPI.Controllers
                     // 24 hours expired can be invited again straight away.
                     bool phoneExists = await _context.GroupMembers
                         .Where(x => x.GroupId == groupId && x.Phone == phone)
-                        .WhereLive(utcNow)
+                        .WhereLive(nowPkt)
                         .AnyAsync();
 
                     if (phoneExists)
@@ -313,7 +313,7 @@ namespace TODOLISTAPI.Controllers
                     Name = model.Name.Trim(),
                     Phone = phone,
                     Role = "Member",
-                    AddedAt = DateTime.Now,
+                    AddedAt = AppClock.Now,
                     IsTemporary = false,
                     ExpiresAtUtc = null,
                     AddedBy = loggedInUserId
@@ -445,12 +445,12 @@ namespace TODOLISTAPI.Controllers
                     });
                 }
 
-                var utcNow = TemporaryMembers.NowUtc();
+                var nowPkt = AppClock.Now;
 
                 bool canAddMembers = group.CreatedBy == loggedInUserId ||
                     await _context.GroupMembers
                         .Where(x => x.GroupId == groupId && x.UserId == loggedInUserId)
-                        .WhereLive(utcNow)
+                        .WhereLive(nowPkt)
                         .AnyAsync();
 
                 if (!canAddMembers)
@@ -460,7 +460,7 @@ namespace TODOLISTAPI.Controllers
 
                 int liveMemberCount = await _context.GroupMembers
                     .Where(x => x.GroupId == groupId)
-                    .WhereLive(utcNow)
+                    .WhereLive(nowPkt)
                     .CountAsync();
 
                 if (liveMemberCount >= MaxGroupMembers)
@@ -491,7 +491,7 @@ namespace TODOLISTAPI.Controllers
 
                     bool alreadyMember = await _context.GroupMembers
                         .Where(x => x.GroupId == groupId)
-                        .WhereLive(utcNow)
+                        .WhereLive(nowPkt)
                         .AnyAsync(x => x.UserId == model.UserId!.Value);
 
                     if (alreadyMember)
@@ -539,7 +539,7 @@ namespace TODOLISTAPI.Controllers
                 // user the account ID is the stronger identity, so check both.
                 bool phoneExists = await _context.GroupMembers
                     .Where(x => x.GroupId == groupId && x.Phone == phone)
-                    .WhereLive(utcNow)
+                    .WhereLive(nowPkt)
                     .AnyAsync();
 
                 if (phoneExists)
@@ -560,7 +560,7 @@ namespace TODOLISTAPI.Controllers
                     Name = name,
                     Phone = phone,
                     Role = "Guest",                    // column is varchar(10)
-                    AddedAt = DateTime.Now,            // schema convention, local
+                    AddedAt = AppClock.Now,            // schema convention, local
                     IsTemporary = true,
                     ExpiresAtUtc = expiresAtUtc,       // UTC only
                     AddedBy = loggedInUserId
@@ -575,7 +575,7 @@ namespace TODOLISTAPI.Controllers
                     success = true,
                     message =
                         $"Temporary member added. {name} will be removed automatically on " +
-                        $"{expiresAtUtc.ToLocalTime():dd MMM yyyy, h:mm tt}.",
+                        $"{AppClock.FormatForDisplay(expiresAtUtc)}.",
                     data = new
                     {
                         id = member.Id,
@@ -590,7 +590,7 @@ namespace TODOLISTAPI.Controllers
                         addedBy = member.AddedBy,
                         expiresAtUtc = member.ExpiresAtUtc,
                         hoursRemaining = TemporaryMembers.HoursRemaining(
-                            true, member.ExpiresAtUtc, utcNow)
+                            true, member.ExpiresAtUtc, nowPkt)
                     }
                 });
             }
@@ -641,12 +641,12 @@ namespace TODOLISTAPI.Controllers
                     });
                 }
 
-                var utcNow = TemporaryMembers.NowUtc();
+                var nowPkt = AppClock.Now;
 
                 bool canRemove = group.CreatedBy == currentUserId ||
                     await _context.GroupMembers
                         .Where(x => x.GroupId == groupId && x.UserId == currentUserId)
-                        .WhereLive(utcNow)
+                        .WhereLive(nowPkt)
                         .AnyAsync();
 
                 if (!canRemove)
@@ -685,7 +685,7 @@ namespace TODOLISTAPI.Controllers
                                     t.Status != "Done")
                         .ExecuteUpdateAsync(s => s
                             .SetProperty(t => t.AssignedTo, (int?)null)
-                            .SetProperty(t => t.UpdatedAt, DateTime.Now));
+                            .SetProperty(t => t.UpdatedAt, AppClock.Now));
                 }
 
                 _context.GroupMembers.Remove(member);
@@ -764,11 +764,11 @@ namespace TODOLISTAPI.Controllers
 
                 bool isGroupCreator = group.CreatedBy == currentUserId;
 
-                var utcNow = TemporaryMembers.NowUtc();
+                var nowPkt = AppClock.Now;
 
                 bool isLiveMember = await _context.GroupMembers
                     .Where(x => x.GroupId == groupId && x.UserId == currentUserId)
-                    .WhereLive(utcNow)
+                    .WhereLive(nowPkt)
                     .AnyAsync();
 
                 var member = await _context.GroupMembers
@@ -834,7 +834,7 @@ namespace TODOLISTAPI.Controllers
                         .Where(x => x.GroupId == groupId &&
                                     x.Id != memberId &&
                                     x.Phone == phone)
-                        .WhereLive(utcNow)
+                        .WhereLive(nowPkt)
                         .AnyAsync();
 
                     if (phoneExists)
@@ -881,7 +881,7 @@ namespace TODOLISTAPI.Controllers
                         isTemporary = member.IsTemporary,
                         expiresAtUtc = member.ExpiresAtUtc,
                         hoursRemaining = TemporaryMembers.HoursRemaining(
-                            member.IsTemporary, member.ExpiresAtUtc, utcNow)
+                            member.IsTemporary, member.ExpiresAtUtc, nowPkt)
                     }
                 });
             }
@@ -919,7 +919,7 @@ namespace TODOLISTAPI.Controllers
                     });
                 }
 
-                var utcNow = TemporaryMembers.NowUtc();
+                var nowPkt = AppClock.Now;
 
                 var group = await _context.GroupsUsers
                     .AsNoTracking()
@@ -929,7 +929,7 @@ namespace TODOLISTAPI.Controllers
                          g.GroupMembers.Any(m =>
                              m.UserId == currentUserId &&
                              (!m.IsTemporary ||
-                              (m.ExpiresAtUtc != null && m.ExpiresAtUtc > utcNow)))));
+                              (m.ExpiresAtUtc != null && m.ExpiresAtUtc > nowPkt)))));
 
                 if (group == null)
                 {
@@ -943,7 +943,7 @@ namespace TODOLISTAPI.Controllers
                 var members = await _context.GroupMembers
                     .AsNoTracking()
                     .Where(m => m.GroupId == groupId)
-                    .WhereLive(utcNow)
+                    .WhereLive(nowPkt)
                     .Include(m => m.User)
                     .Select(m => new
                     {
@@ -990,7 +990,7 @@ namespace TODOLISTAPI.Controllers
                         hoursRemaining = (!m.IsTemporary || m.ExpiresAtUtc == null)
                             ? (int?)null
                             : (int?)EF.Functions.DateDiffHour(
-                                utcNow, m.ExpiresAtUtc.Value)
+                                nowPkt, m.ExpiresAtUtc.Value)
                     })
                     .OrderBy(m => m.isTemporary)      // permanent members first
                     .ThenBy(m => m.name)
@@ -1156,7 +1156,7 @@ namespace TODOLISTAPI.Controllers
                 if (model.IsTimeBased.Value)
                 {
                     var dueDateTime = model.DueDate.Value.ToDateTime(model.DueTime!.Value);
-                    if (dueDateTime <= DateTime.Now)
+                    if (dueDateTime <= AppClock.Now)
                     {
                         return BadRequest(new
                         {
@@ -1165,7 +1165,7 @@ namespace TODOLISTAPI.Controllers
                         });
                     }
                 }
-                else if (model.DueDate.Value < DateOnly.FromDateTime(DateTime.Now))
+                else if (model.DueDate.Value < AppClock.Today)
                 {
                     return BadRequest(new
                     {
@@ -1367,7 +1367,7 @@ namespace TODOLISTAPI.Controllers
                     ? null
                     : model.AssignedTo;
 
-                var utcNow = TemporaryMembers.NowUtc();
+                var nowPkt = AppClock.Now;
 
                 // -------------------- group authorisation --------------------
                 if (model.GroupId.HasValue)
@@ -1384,7 +1384,7 @@ namespace TODOLISTAPI.Controllers
                         });
                     }
 
-                    bool canUseGroup = await AccessibleGroupIds(loggedInUserId, utcNow)
+                    bool canUseGroup = await AccessibleGroupIds(loggedInUserId, nowPkt)
                         .AnyAsync(id => id == model.GroupId.Value);
 
                     if (!canUseGroup)
@@ -1433,7 +1433,7 @@ namespace TODOLISTAPI.Controllers
                                     mentionIds.Contains(m.UserId.Value) &&
                                     m.User != null &&
                                     m.User.IsActive == true)
-                        .WhereLive(utcNow)
+                        .WhereLive(nowPkt)
                         .Select(m => m.UserId!.Value)
                         .Distinct()
                         .ToListAsync();
@@ -1455,7 +1455,7 @@ namespace TODOLISTAPI.Controllers
                         return BadRequest(new { success = false, message = "Select at least one other registered group member who must arrive." });
                     var validRequiredIds = await _context.GroupMembers
                         .Where(m => m.GroupId == model.GroupId!.Value && m.UserId.HasValue && requiredIds.Contains(m.UserId.Value) && m.User != null && m.User.IsActive == true)
-                        .WhereLive(utcNow).Select(m => m.UserId!.Value).Distinct().ToListAsync();
+                        .WhereLive(nowPkt).Select(m => m.UserId!.Value).Distinct().ToListAsync();
                     if (validRequiredIds.Count != requiredIds.Count)
                         return BadRequest(new { success = false, message = "Every required member must be an active registered member of the selected group." });
                 }
@@ -1508,8 +1508,8 @@ namespace TODOLISTAPI.Controllers
                     DestinationName = model.IsGroupArrival ? (model.DestinationName?.Trim() ?? model.Title.Trim()) : null,
                     DestinationAddress = model.IsGroupArrival ? model.DestinationAddress?.Trim() : null,
 
-                    CreatedAt = DateTime.Now,
-                    UpdatedAt = DateTime.Now
+                    CreatedAt = AppClock.Now,
+                    UpdatedAt = AppClock.Now
                 };
 
                 // -------------------- recurrence series --------------------
@@ -1538,7 +1538,7 @@ namespace TODOLISTAPI.Controllers
                                 : null,
                             model.RecurrenceDayOfMonth,
                             model.DueDate!.Value,
-                            DateOnly.FromDateTime(DateTime.Now).AddDays(1)),
+                            AppClock.Today.AddDays(1)),
 
                         DueTime = isTimeBased ? model.DueTime : null,
                         IsTimeBased = isTimeBased,
@@ -1555,8 +1555,8 @@ namespace TODOLISTAPI.Controllers
                         GeofenceRadiusMeters = task.GeofenceRadiusMeters,
                         GeofenceEnabled = task.GeofenceEnabled,
 
-                        CreatedAt = DateTime.Now,
-                        UpdatedAt = DateTime.Now
+                        CreatedAt = AppClock.Now,
+                        UpdatedAt = AppClock.Now
                     };
 
                     _context.TaskRecurrences.Add(series);
@@ -1615,7 +1615,7 @@ namespace TODOLISTAPI.Controllers
                         .Where(m => m.GroupId == task.GroupId.Value &&
                                     m.UserId != null &&
                                     m.UserId != loggedInUserId)
-                        .WhereLive(utcNow)
+                        .WhereLive(nowPkt)
                         .Select(m => m.UserId!.Value)
                         .Distinct()
                         .ToListAsync();
@@ -1665,7 +1665,7 @@ namespace TODOLISTAPI.Controllers
                         TaskId = task.Id,
                         MentionedUserId = mentionedUserId,
                         MentionedBy = loggedInUserId,
-                        MentionedAt = DateTime.Now
+                        MentionedAt = AppClock.Now
                     });
 
                     QueueNotification(
@@ -1929,7 +1929,7 @@ namespace TODOLISTAPI.Controllers
 
                 task.DueTime = request.IsTimeBased ? request.DueTime : null;
 
-                task.UpdatedAt = DateTime.Now;
+                task.UpdatedAt = AppClock.Now;
 
                 // ================= RECURRENCE =================
                 // Editing a task never GENERATES an occurrence. It only
@@ -1962,10 +1962,10 @@ namespace TODOLISTAPI.Controllers
                         if (series != null && series.IsActive)
                         {
                             series.IsActive = false;
-                            series.StoppedAt = DateTime.Now;
+                            series.StoppedAt = AppClock.Now;
                             series.StoppedBy = currentUserId;
                             series.NextOccurrenceDate = null;
-                            series.UpdatedAt = DateTime.Now;
+                            series.UpdatedAt = AppClock.Now;
                         }
                     }
                     else
@@ -1998,8 +1998,8 @@ namespace TODOLISTAPI.Controllers
                             // turned into a series now. It becomes occurrence 1.
                             series = new TaskRecurrence
                             {
-                                StartDate = task.DueDate ?? DateOnly.FromDateTime(DateTime.Now),
-                                CreatedAt = DateTime.Now,
+                                StartDate = task.DueDate ?? AppClock.Today,
+                                CreatedAt = AppClock.Now,
                                 CreatedBy = currentUserId,
                                 GroupId = task.GroupId,
                                 AssignedTo = task.AssignedTo,
@@ -2023,7 +2023,7 @@ namespace TODOLISTAPI.Controllers
                         series.IsActive = true;
                         series.StoppedAt = null;
                         series.StoppedBy = null;
-                        series.UpdatedAt = DateTime.Now;
+                        series.UpdatedAt = AppClock.Now;
 
                         // Future occurrences follow the NEW rule. The date is
                         // recalculated from the newest occurrence in the
@@ -2049,8 +2049,8 @@ namespace TODOLISTAPI.Controllers
                             series.RecurrenceType,
                             series.DaysOfWeek,
                             series.DayOfMonth,
-                            latestOccurrence ?? DateOnly.FromDateTime(DateTime.Now),
-                            DateOnly.FromDateTime(DateTime.Now).AddDays(1));
+                            latestOccurrence ?? AppClock.Today,
+                            AppClock.Today.AddDays(1));
                     }
                 }
 
@@ -2067,7 +2067,7 @@ namespace TODOLISTAPI.Controllers
                     series.Longitude = task.Longitude;
                     series.GeofenceRadiusMeters = task.GeofenceRadiusMeters;
                     series.GeofenceEnabled = task.GeofenceEnabled;
-                    series.UpdatedAt = DateTime.Now;
+                    series.UpdatedAt = AppClock.Now;
                 }
 
                 var editor = await _context.Users.AsNoTracking()
@@ -2077,7 +2077,7 @@ namespace TODOLISTAPI.Controllers
                     ? "A contact"
                     : $"{editor.FirstName} {editor.LastName}".Trim();
 
-                var utcNow = TemporaryMembers.NowUtc();
+                var nowPkt = AppClock.Now;
 
                 var updateReceivers = new List<int>();
 
@@ -2087,7 +2087,7 @@ namespace TODOLISTAPI.Controllers
                         .Where(m => m.GroupId == task.GroupId.Value &&
                                     m.UserId != null &&
                                     m.UserId != currentUserId)
-                        .WhereLive(utcNow)
+                        .WhereLive(nowPkt)
                         .Select(m => m.UserId!.Value)
                         .Distinct()
                         .ToListAsync();
@@ -2242,7 +2242,7 @@ namespace TODOLISTAPI.Controllers
                 {
                     Name = request.Name.Trim(),
                     CreatedBy = currentUserId,
-                    CreatedAt = DateTime.Now
+                    CreatedAt = AppClock.Now
                 };
 
                 _context.GroupsUsers.Add(group);
@@ -2255,7 +2255,7 @@ namespace TODOLISTAPI.Controllers
                     GroupId = group.Id,
                     UserId = currentUserId,
                     Role = "Admin",
-                    AddedAt = DateTime.Now,
+                    AddedAt = AppClock.Now,
                     IsTemporary = false,
                     AddedBy = currentUserId
                 });
@@ -2290,7 +2290,7 @@ namespace TODOLISTAPI.Controllers
                             GroupId = group.Id,
                             UserId = memberId,
                             Role = "Member",
-                            AddedAt = DateTime.Now,
+                            AddedAt = AppClock.Now,
                             IsTemporary = false,
                             AddedBy = currentUserId
                         });
@@ -2315,7 +2315,7 @@ namespace TODOLISTAPI.Controllers
                                 ? null
                                 : member.Phone.Trim(),
                             Role = "Member",
-                            AddedAt = DateTime.Now,
+                            AddedAt = AppClock.Now,
                             IsTemporary = false,
                             AddedBy = currentUserId
                         });
@@ -2396,10 +2396,10 @@ namespace TODOLISTAPI.Controllers
                     });
                 }
 
-                var utcNow = TemporaryMembers.NowUtc();
+                var nowPkt = AppClock.Now;
 
                 // Caller must be able to see the task at all.
-                var accessibleGroups = AccessibleGroupIds(currentUserId, utcNow);
+                var accessibleGroups = AccessibleGroupIds(currentUserId, nowPkt);
 
                 var task = await _context.Tasks
                     .FirstOrDefaultAsync(x =>
@@ -2464,7 +2464,7 @@ namespace TODOLISTAPI.Controllers
                 try
                 {
                     int forwardedCount = 0;
-                    var forwardedAt = DateTime.Now;
+                    var forwardedAt = AppClock.Now;
 
                     foreach (int userId in requested)
                     {
@@ -2589,8 +2589,8 @@ namespace TODOLISTAPI.Controllers
                     });
                 }
 
-                var utcNow = TemporaryMembers.NowUtc();
-                var accessibleGroups = AccessibleGroupIds(currentUserId, utcNow);
+                var nowPkt = AppClock.Now;
+                var accessibleGroups = AccessibleGroupIds(currentUserId, nowPkt);
 
                 bool canAccessTask = await _context.Tasks
                     .AnyAsync(t =>
@@ -3113,7 +3113,7 @@ namespace TODOLISTAPI.Controllers
 //                    Name = model.Name.Trim(),
 //                    Phone = phone,
 //                    Role = "Member",
-//                    AddedAt = DateTime.Now
+//                    AddedAt = AppClock.Now
 //                };
 
 //                _context.GroupMembers.Add(member);
@@ -3349,8 +3349,8 @@ namespace TODOLISTAPI.Controllers
 
 //                    Status = "Pending",
 
-//                    CreatedAt = DateTime.Now,
-//                    UpdatedAt = DateTime.Now
+//                    CreatedAt = AppClock.Now,
+//                    UpdatedAt = AppClock.Now
 //                };
 
 //                _context.Tasks.Add(task);
@@ -3390,7 +3390,7 @@ namespace TODOLISTAPI.Controllers
 //                                    ? "."
 //                                    : $" in group \"{groupName}\"."),
 //                            IsRead = false,
-//                            SentAt = DateTime.Now
+//                            SentAt = AppClock.Now
 //                        });
 //                    }
 
@@ -3405,7 +3405,7 @@ namespace TODOLISTAPI.Controllers
 //                        Type = "TaskAssigned",
 //                        Message = $"{creatorName} assigned the task \"{task.Title}\" to you.",
 //                        IsRead = false,
-//                        SentAt = DateTime.Now
+//                        SentAt = AppClock.Now
 //                    });
 //                }
 //                else
@@ -3419,7 +3419,7 @@ namespace TODOLISTAPI.Controllers
 //                        Type = "TaskCreated",
 //                        Message = $"You created the task \"{task.Title}\" for yourself.",
 //                        IsRead = false,
-//                        SentAt = DateTime.Now
+//                        SentAt = AppClock.Now
 //                    });
 //                }
 //                foreach (var mentionedUserId in mentionIds)
@@ -3429,7 +3429,7 @@ namespace TODOLISTAPI.Controllers
 //                        TaskId = task.Id,
 //                        MentionedUserId = mentionedUserId,
 //                        MentionedBy = loggedInUserId,
-//                        MentionedAt = DateTime.Now
+//                        MentionedAt = AppClock.Now
 //                    });
 //                    _context.Notifications.Add(new Notification
 //                    {
@@ -3438,7 +3438,7 @@ namespace TODOLISTAPI.Controllers
 //                        SenderId = loggedInUserId,
 //                        Type = "Mention",
 //                        IsRead = false,
-//                        SentAt = DateTime.Now,
+//                        SentAt = AppClock.Now,
 //                        Message = $"{creatorName} mentioned you in task \"{task.Title}\"."
 //                    });
 //                }
@@ -3536,7 +3536,7 @@ namespace TODOLISTAPI.Controllers
 //                {
 //                    Name = request.Name.Trim(),
 //                    CreatedBy = currentUserId,
-//                    CreatedAt = DateTime.Now
+//                    CreatedAt = AppClock.Now
 //                };
 
 //                _context.GroupsUsers.Add(group);
@@ -3548,7 +3548,7 @@ namespace TODOLISTAPI.Controllers
 //                    GroupId = group.Id,
 //                    UserId = currentUserId,
 //                    Role = "Admin",
-//                    AddedAt = DateTime.Now
+//                    AddedAt = AppClock.Now
 //                };
 
 //                _context.GroupMembers.Add(adminMember);
@@ -3580,7 +3580,7 @@ namespace TODOLISTAPI.Controllers
 //                            GroupId = group.Id,
 //                            UserId = memberId,
 //                            Role = "Member",
-//                            AddedAt = DateTime.Now
+//                            AddedAt = AppClock.Now
 //                        });
 //                    }
 //                }
@@ -3605,7 +3605,7 @@ namespace TODOLISTAPI.Controllers
 //                                ? null
 //                                : member.Phone.Trim(),
 //                            Role = "Member",
-//                            AddedAt = DateTime.Now
+//                            AddedAt = AppClock.Now
 //                        });
 //                    }
 //                }
@@ -3785,7 +3785,7 @@ namespace TODOLISTAPI.Controllers
 //                    task.DueTime = null;
 //                }
 
-//                task.UpdatedAt = DateTime.Now;
+//                task.UpdatedAt = AppClock.Now;
 
 //                var editor = await _context.Users.AsNoTracking()
 //                    .FirstOrDefaultAsync(u => u.Id == currentUserId);
@@ -3822,7 +3822,7 @@ namespace TODOLISTAPI.Controllers
 //                        Type = "TaskUpdated",
 //                        Message = $"{editorName} updated the task \"{task.Title}\".",
 //                        IsRead = false,
-//                        SentAt = DateTime.Now
+//                        SentAt = AppClock.Now
 //                    });
 //                }
 
@@ -3923,7 +3923,7 @@ namespace TODOLISTAPI.Controllers
 //                try
 //                {
 //                    int forwardedCount = 0;
-//                    var forwardedAt = DateTime.Now;
+//                    var forwardedAt = AppClock.Now;
 
 //                    foreach (int userId in request.ToUserIds.Distinct())
 //                    {

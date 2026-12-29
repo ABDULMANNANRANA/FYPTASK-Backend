@@ -64,7 +64,7 @@ public class ContactsController(TodoSmartAlertsContext db) : ControllerBase
         request.SenderUserId = CurrentId; request.RecipientUserId = target.Id;
         request.SenderAlias = string.IsNullOrWhiteSpace(input.Alias ?? input.Name) ? null : (input.Alias ?? input.Name)!.Trim();
         request.Status = "Pending"; request.Version = Guid.NewGuid();
-        request.CreatedAt = request.UpdatedAt = DateTime.UtcNow;
+        request.CreatedAt = request.UpdatedAt = AppClock.Now;
         try { await db.SaveChangesAsync(); }
         catch (DbUpdateConcurrencyException) { return Stale(); }
         catch (DbUpdateException) { return Conflict(new { success = false, message = "The contact request changed or was already sent. Refresh and try again." }); }
@@ -131,7 +131,7 @@ public class ContactsController(TodoSmartAlertsContext db) : ControllerBase
             await UpsertContact(sender.Id, recipient, request.SenderAlias);
             await UpsertContact(recipient.Id, sender, null);
         }
-        request.Status = next; request.Version = Guid.NewGuid(); request.UpdatedAt = DateTime.UtcNow;
+        request.Status = next; request.Version = Guid.NewGuid(); request.UpdatedAt = AppClock.Now;
         try { await db.SaveChangesAsync(); await transaction.CommitAsync(); }
         catch (DbUpdateConcurrencyException) { return Stale(); }
         catch (DbUpdateException) { return Conflict(new { success = false, message = "The request could not be updated. Refresh and try again." }); }
@@ -142,7 +142,7 @@ public class ContactsController(TodoSmartAlertsContext db) : ControllerBase
         var rows = await db.PersonalContacts.Where(c => c.UserId == owner).ToListAsync();
         var matches = rows.Where(c => c.ContactUserId == target.Id || (c.ContactUserId == null && Canonical(c.Phone) == Canonical(target.PhoneNumber))).OrderBy(c => c.Id).ToList();
         var row = matches.FirstOrDefault();
-        if (row == null) { row = new PersonalContact { UserId = owner, AddedAt = DateTime.UtcNow, Name = FullName(target), Phone = string.IsNullOrWhiteSpace(target.PhoneNumber) ? $"user:{target.Id}" : target.PhoneNumber }; db.PersonalContacts.Add(row); }
+        if (row == null) { row = new PersonalContact { UserId = owner, AddedAt = AppClock.Now, Name = FullName(target), Phone = string.IsNullOrWhiteSpace(target.PhoneNumber) ? $"user:{target.Id}" : target.PhoneNumber }; db.PersonalContacts.Add(row); }
         row.ContactUserId = target.Id;
         if (!string.IsNullOrWhiteSpace(alias)) row.Name = alias;
         // Do not overwrite a recipient's existing private alias.
@@ -159,7 +159,7 @@ public class ContactsController(TodoSmartAlertsContext db) : ControllerBase
         {
             var lower = Math.Min(CurrentId, other); var upper = Math.Max(CurrentId, other);
             var request = await db.ContactRequests.SingleOrDefaultAsync(r => r.LowerUserId == lower && r.UpperUserId == upper);
-            if (request != null) { request.Status = "Removed"; request.Version = Guid.NewGuid(); request.UpdatedAt = DateTime.UtcNow; }
+            if (request != null) { request.Status = "Removed"; request.Version = Guid.NewGuid(); request.UpdatedAt = AppClock.Now; }
             var rows = await db.PersonalContacts.Where(c => (c.UserId == CurrentId && c.ContactUserId == other) ||
                 (c.UserId == other && c.ContactUserId == CurrentId)).ToListAsync();
             db.PersonalContacts.RemoveRange(rows);

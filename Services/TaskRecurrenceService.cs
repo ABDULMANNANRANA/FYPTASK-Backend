@@ -28,8 +28,8 @@ namespace TODOLISTAPI.Services;
 /// TIMEZONE
 ///   Dates and times are local wall-clock values, exactly like the rest of
 ///   this API (DueDate is a DateOnly, DueTime is a TimeOnly, CreatedAt uses
-///   DateTime.Now). Only the temporary-member expiry columns are UTC.
-///   "Today" therefore comes from DateTime.Now, not UtcNow.
+///   AppClock.Now). Only the temporary-member expiry columns are UTC.
+///   "Today" therefore comes from AppClock.Now, not UtcNow.
 ///
 /// CONCURRENCY
 ///   The database carries a filtered unique index
@@ -338,11 +338,11 @@ public sealed class TaskRecurrenceService
             return false;
         }
 
-        var utcNow = TemporaryMembers.NowUtc();
+        var nowPkt = AppClock.Now;
 
         return await _context.GroupMembers
             .Where(m => m.GroupId == series.GroupId.Value && m.UserId == userId)
-            .WhereLive(utcNow)
+            .WhereLive(nowPkt)
             .AnyAsync(cancellationToken);
     }
 
@@ -359,11 +359,11 @@ public sealed class TaskRecurrenceService
             return false;
         }
 
-        var utcNow = TemporaryMembers.NowUtc();
+        var nowPkt = AppClock.Now;
 
         var isMember = await _context.GroupMembers
             .Where(m => m.GroupId == series.GroupId.Value && m.UserId == userId)
-            .WhereLive(utcNow)
+            .WhereLive(nowPkt)
             .AnyAsync(cancellationToken);
 
         if (isMember)
@@ -412,7 +412,7 @@ public sealed class TaskRecurrenceService
             if (!groupExists)
             {
                 series.IsActive = false;
-                series.UpdatedAt = DateTime.Now;
+                series.UpdatedAt = AppClock.Now;
                 return null;
             }
         }
@@ -422,9 +422,9 @@ public sealed class TaskRecurrenceService
         // simultaneous "done" calls), just hand the existing one back.
         var anchor = completedTask.OccurrenceDate
             ?? completedTask.DueDate
-            ?? DateOnly.FromDateTime(DateTime.Now);
+            ?? AppClock.Today;
 
-        var today = DateOnly.FromDateTime(DateTime.Now);
+        var today = AppClock.Today;
         var nextDate = NextDateForSeries(series, anchor, today);
 
         return await GenerateForDateAsync(series, nextDate, cancellationToken);
@@ -465,7 +465,7 @@ public sealed class TaskRecurrenceService
         _context.Tasks.Add(next);
 
         series.NextOccurrenceDate = occurrenceDate;
-        series.UpdatedAt = DateTime.Now;
+        series.UpdatedAt = AppClock.Now;
 
         try
         {
@@ -525,7 +525,7 @@ public sealed class TaskRecurrenceService
         DateOnly occurrenceDate,
         CancellationToken cancellationToken = default)
     {
-        var now = DateTime.Now;
+        var now = AppClock.Now;
 
         var next = new Models.Task
         {
@@ -567,7 +567,7 @@ public sealed class TaskRecurrenceService
 
         if (sourceTaskId.HasValue && series.GroupId.HasValue)
         {
-            var utcNow = TemporaryMembers.NowUtc();
+            var nowPkt = AppClock.Now;
 
             var mentionIds = await _context.TaskMentions
                 .Where(m => m.TaskId == sourceTaskId.Value)
@@ -583,7 +583,7 @@ public sealed class TaskRecurrenceService
                                 mentionIds.Contains(m.UserId.Value) &&
                                 m.User != null &&
                                 m.User.IsActive == true)
-                    .WhereLive(utcNow)
+                    .WhereLive(nowPkt)
                     .Select(m => m.UserId!.Value)
                     .Distinct()
                     .ToListAsync(cancellationToken);
@@ -645,13 +645,13 @@ public sealed class TaskRecurrenceService
                 .Select(g => g.Name)
                 .FirstOrDefaultAsync(cancellationToken);
 
-            var utcNow = TemporaryMembers.NowUtc();
+            var nowPkt = AppClock.Now;
 
             var memberIds = await _context.GroupMembers
                 .Where(m => m.GroupId == series.GroupId.Value &&
                             m.UserId != null &&
                             m.UserId != series.CreatedBy)
-                .WhereLive(utcNow)
+                .WhereLive(nowPkt)
                 .Select(m => m.UserId!.Value)
                 .Distinct()
                 .ToListAsync(cancellationToken);
@@ -708,7 +708,7 @@ public sealed class TaskRecurrenceService
     private static void QueueNotification(Models.Task task, Notification notification)
     {
         notification.IsRead = false;
-        notification.SentAt = DateTime.Now;
+        notification.SentAt = AppClock.Now;
 
         task.Notifications.Add(notification);
     }

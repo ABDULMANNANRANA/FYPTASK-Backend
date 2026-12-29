@@ -69,11 +69,10 @@ public class AttendanceController(
         Fail(401, "Invalid or expired token.");
 
     // All attendance timestamps are UTC. SQL Server datetime2 does not
-    // preserve DateTimeKind (values read back as Unspecified), so force
-    // Utc kind before formatting — otherwise the ISO string has no
-    // designator and clients parse UTC clock times as local time.
+    // Pakistan time with an explicit +05:00 designator, so every client
+    // reads the same instant regardless of its own timezone.
     private static string? Fmt(DateTime? value) =>
-        value.HasValue ? DateTime.SpecifyKind(value.Value, DateTimeKind.Utc).ToString("o") : null;
+        value.HasValue ? AppClock.ToIsoString(value.Value) : null;
 
     private static string MemberName(User user) =>
         string.IsNullOrWhiteSpace(((user.FirstName ?? "") + " " + (user.LastName ?? "")).Trim())
@@ -87,7 +86,7 @@ public class AttendanceController(
             .Where(s => s.Id == sessionId)
             .Select(s => new { s.Status, s.EndAtUtc })
             .FirstOrDefaultAsync(ct);
-        if (probe != null && probe.Status == AttendanceSessionStatuses.Scheduled && DateTime.UtcNow >= probe.EndAtUtc)
+        if (probe != null && probe.Status == AttendanceSessionStatuses.Scheduled && AppClock.Now >= probe.EndAtUtc)
         {
             await attendance.FinalizeSessionAsync(sessionId, ct);
         }
@@ -97,7 +96,7 @@ public class AttendanceController(
     // PROJECTIONS
     // ------------------------------------------------------------
 
-    private object SessionView(AttendanceSession s, string? groupName, bool canManage, DateTime utcNow) => new
+    private object SessionView(AttendanceSession s, string? groupName, bool canManage, DateTime nowPkt) => new
     {
         id = s.Id,
         attendanceSessionId = s.Id,
@@ -116,12 +115,12 @@ public class AttendanceController(
         endAtUtc = Fmt(s.EndAtUtc),
         lateGraceMinutes = s.LateGraceMinutes,
         earlyDepartureGraceMinutes = s.EarlyDepartureGraceMinutes,
-        status = AttendanceRules.EffectiveSessionStatus(s, utcNow),
+        status = AttendanceRules.EffectiveSessionStatus(s, nowPkt),
         storedStatus = s.Status,
         isCancelled = s.Status == AttendanceSessionStatuses.Cancelled,
         canManage,
         demoGpsAllowed = DemoGpsAllowed,
-        serverNowUtc = Fmt(utcNow),
+        serverNow = Fmt(nowPkt),
         createdAt = Fmt(s.CreatedAt),
     };
 
@@ -277,10 +276,10 @@ public class AttendanceController(
 
         if (ValidateSessionFields(dto) is string error) return Fail(400, error);
 
-        var (startUtc, endUtc) = AttendanceRules.ToUtcWindow(
+        var (startUtc, endUtc) = AttendanceRules.ToPktWindow(
             dto.AttendanceDate, dto.StartTime, dto.EndTime, dto.UtcOffsetMinutes);
-        var utcNow = DateTime.UtcNow;
-        if (endUtc <= utcNow) return Fail(400, "Attendance session end time must be in the future.");
+        var nowPkt = AppClock.Now;
+        if (endUtc <= nowPkt) return Fail(400, "Attendance session end time must be in the future.");
 
         if (await OverlapErrorAsync(dto.GroupId, startUtc, endUtc, null, ct) is string overlap)
             return Fail(409, overlap, "SESSION_OVERLAP");
@@ -307,8 +306,8 @@ public class AttendanceController(
             LateGraceMinutes = dto.LateGraceMinutes,
             EarlyDepartureGraceMinutes = dto.EarlyDepartureGraceMinutes,
             Status = AttendanceSessionStatuses.Scheduled,
-            CreatedAt = utcNow,
-            UpdatedAt = utcNow,
+            CreatedAt = nowPkt,
+            UpdatedAt = nowPkt,
         };
         db.AttendanceSessions.Add(session);
         await db.SaveChangesAsync(ct); // assigns Id for the records + notifications below
@@ -320,8 +319,8 @@ public class AttendanceController(
                 AttendanceSessionId = session.Id,
                 UserId = memberId,
                 AttendanceStatus = AttendanceStatuses.Scheduled,
-                CreatedAt = utcNow,
-                UpdatedAt = utcNow,
+                CreatedAt = nowPkt,
+                UpdatedAt = nowPkt,
             });
             if (memberId != userId)
             {
@@ -341,7 +340,7 @@ public class AttendanceController(
         {
             success = true,
             message = "Attendance session created successfully.",
-            data = SessionView(session, groupName, true, utcNow),
+            data = SessionView(session, groupName, true, nowPkt),
         });
     }
 
@@ -366,8 +365,8 @@ public class AttendanceController(
 
         if (ValidateSessionFields(dto) is string error) return Fail(400, error);
 
-        var utcNow = DateTime.UtcNow;
-        var started = utcNow >= session.StartAtUtc || session.Status == AttendanceSessionStatuses.Completed;
+        var nowPkt = AppClock.Now;
+        var started = nowPkt >= session.StartAtUtc || session.Status == AttendanceSessionStatuses.Completed;
         var scheduleChanged =
             dto.RadiusMeters != session.RadiusMeters ||
             dto.AttendanceDate != session.AttendanceDate ||
@@ -392,9 +391,9 @@ public class AttendanceController(
         List<int>? selected = null;
         if (!started)
         {
-            var (startUtc, endUtc) = AttendanceRules.ToUtcWindow(
+            var (startUtc, endUtc) = AttendanceRules.ToPktWindow(
                 dto.AttendanceDate, dto.StartTime, dto.EndTime, dto.UtcOffsetMinutes);
-            if (endUtc <= utcNow) return Fail(400, "Attendance session end time must be in the future.");
+            if (endUtc <= nowPkt) return Fail(400, "Attendance session end time must be in the future.");
             if (await OverlapErrorAsync(session.GroupId, startUtc, endUtc, sessionId, ct) is string overlap)
                 return Fail(409, overlap, "SESSION_OVERLAP");
 
@@ -420,7 +419,7 @@ public class AttendanceController(
 
         session.Title = dto.Title.Trim();
         session.LocationName = dto.LocationName.Trim();
-        session.UpdatedAt = utcNow;
+        session.UpdatedAt = nowPkt;
 
         if (selected != null)
         {
@@ -443,8 +442,8 @@ public class AttendanceController(
                     AttendanceSessionId = sessionId,
                     UserId = memberId,
                     AttendanceStatus = AttendanceStatuses.Scheduled,
-                    CreatedAt = utcNow,
-                    UpdatedAt = utcNow,
+                    CreatedAt = nowPkt,
+                    UpdatedAt = nowPkt,
                 });
                 if (memberId != userId)
                 {
@@ -460,7 +459,7 @@ public class AttendanceController(
         {
             success = true,
             message = "Attendance session updated successfully.",
-            data = SessionView(session, session.Group?.Name, true, utcNow),
+            data = SessionView(session, session.Group?.Name, true, nowPkt),
         });
     }
 
@@ -474,26 +473,26 @@ public class AttendanceController(
         if (!await attendance.IsGroupAdminAsync(session.GroupId, userId, ct))
             return Fail(403, "Only the group creator or a group administrator can cancel this session.");
 
-        var utcNow = DateTime.UtcNow;
+        var nowPkt = AppClock.Now;
         if (session.Status == AttendanceSessionStatuses.Cancelled)
         {
-            return Ok(new { success = true, message = "Attendance session is already cancelled.", data = SessionView(session, session.Group?.Name, true, utcNow) });
+            return Ok(new { success = true, message = "Attendance session is already cancelled.", data = SessionView(session, session.Group?.Name, true, nowPkt) });
         }
-        if (utcNow >= session.EndAtUtc || session.Status == AttendanceSessionStatuses.Completed)
+        if (nowPkt >= session.EndAtUtc || session.Status == AttendanceSessionStatuses.Completed)
         {
             await LazyFinalizeAsync(sessionId, ct);
             return Fail(409, "A session that has ended cannot be cancelled.", "SESSION_COMPLETED");
         }
 
         session.Status = AttendanceSessionStatuses.Cancelled;
-        session.UpdatedAt = utcNow;
+        session.UpdatedAt = nowPkt;
 
         var records = await db.AttendanceRecords
             .Where(r => r.AttendanceSessionId == sessionId)
             .ToListAsync(ct);
         foreach (var record in records)
         {
-            attendance.RefreshRecord(session, record, utcNow);
+            attendance.RefreshRecord(session, record, nowPkt);
             if (record.UserId != userId)
             {
                 attendance.QueueNotification(session, record.UserId, userId,
@@ -507,7 +506,7 @@ public class AttendanceController(
         {
             success = true,
             message = "Attendance session cancelled successfully.",
-            data = SessionView(session, session.Group?.Name, true, utcNow),
+            data = SessionView(session, session.Group?.Name, true, nowPkt),
         });
     }
 
@@ -527,7 +526,7 @@ public class AttendanceController(
     {
         if (CurrentUserId is not int userId) return NotAuthenticated();
 
-        var utcNow = DateTime.UtcNow;
+        var nowPkt = AppClock.Now;
         var group = await db.GroupsUsers.AsNoTracking()
             .Where(g => g.Id == groupId).Select(g => new { g.Name, g.CreatedBy })
             .FirstOrDefaultAsync(ct);
@@ -538,7 +537,7 @@ public class AttendanceController(
         var canManage = await attendance.IsGroupAdminAsync(groupId, userId, ct);
 
         var endedIds = await db.AttendanceSessions.AsNoTracking()
-            .Where(s => s.GroupId == groupId && s.Status == AttendanceSessionStatuses.Scheduled && s.EndAtUtc <= utcNow)
+            .Where(s => s.GroupId == groupId && s.Status == AttendanceSessionStatuses.Scheduled && s.EndAtUtc <= nowPkt)
             .Select(s => s.Id).ToListAsync(ct);
         foreach (var id in endedIds) await attendance.FinalizeSessionAsync(id, ct);
 
@@ -553,7 +552,7 @@ public class AttendanceController(
             var records = await db.AttendanceRecords.AsNoTracking()
                 .Where(r => r.AttendanceSessionId == s.Id)
                 .ToListAsync(ct);
-            var view = SessionView(s, group.Name, canManage, utcNow);
+            var view = SessionView(s, group.Name, canManage, nowPkt);
             // Counts ride alongside the session so the list screen needs no second call.
             result.Add(new
             {
@@ -599,7 +598,7 @@ public class AttendanceController(
             success = true,
             data = new
             {
-                session = SessionView(session, session.Group?.Name, canManage, DateTime.UtcNow),
+                session = SessionView(session, session.Group?.Name, canManage, AppClock.Now),
                 myRecord = record == null ? null : RecordView(record, MemberName(record.User)),
                 canManage,
                 isGroupMember = isMember,
@@ -631,7 +630,7 @@ public class AttendanceController(
             success = true,
             data = new
             {
-                session = SessionView(session, session.Group?.Name, true, DateTime.UtcNow),
+                session = SessionView(session, session.Group?.Name, true, AppClock.Now),
                 totalMembers = records.Count,
                 presentCount = records.Count(r => r.AttendanceStatus == AttendanceStatuses.Present),
                 lateCount = records.Count(r => r.CheckInTime != null && r.IsLate),
@@ -663,7 +662,7 @@ public class AttendanceController(
             success = true,
             data = new
             {
-                session = SessionView(session, session.Group?.Name, true, DateTime.UtcNow),
+                session = SessionView(session, session.Group?.Name, true, AppClock.Now),
                 record = RecordView(record, MemberName(record.User)),
             },
         });
@@ -708,7 +707,7 @@ public class AttendanceController(
         if (await GateSessionAsync(session, userId, allowAdminPreview: true, ct) is IActionResult gate) return gate;
 
         var record = await LoadRecordAsync(sessionId, userId, tracking: false, ct);
-        var utcNow = DateTime.UtcNow;
+        var nowPkt = AppClock.Now;
         var distance = DistanceTo(session, dto.Latitude.Value, dto.Longitude.Value);
         var inside = distance <= session.RadiusMeters;
 
@@ -729,12 +728,12 @@ public class AttendanceController(
             reasonCode = "already-checked-in";
             message = "You have already checked in for this session.";
         }
-        else if (utcNow < session.StartAtUtc)
+        else if (nowPkt < session.StartAtUtc)
         {
             reasonCode = "before-start";
             message = "The attendance session has not started yet. You can check in once it begins.";
         }
-        else if (utcNow >= session.EndAtUtc)
+        else if (nowPkt >= session.EndAtUtc)
         {
             reasonCode = "after-end";
             message = "This attendance session has ended. Check-in is closed.";
@@ -764,7 +763,7 @@ public class AttendanceController(
                 message,
                 isDemoPosition = isDemo,
                 sessionActive = reasonCode is "ok" or "outside",
-                serverNowUtc = Fmt(utcNow),
+                serverNow = Fmt(nowPkt),
             },
         });
     }
@@ -789,12 +788,12 @@ public class AttendanceController(
         if (record == null)
             return Fail(403, "You are not on the attendance list for this session.", "NOT_ELIGIBLE");
 
-        var utcNow = DateTime.UtcNow;
+        var nowPkt = AppClock.Now;
         if (session.Status == AttendanceSessionStatuses.Cancelled)
             return Fail(409, "This attendance session has been cancelled.", "SESSION_CANCELLED");
-        if (utcNow < session.StartAtUtc)
+        if (nowPkt < session.StartAtUtc)
             return Fail(400, "The attendance session has not started yet. Check-in opens at the session start time.", "BEFORE_START");
-        if (utcNow >= session.EndAtUtc)
+        if (nowPkt >= session.EndAtUtc)
             return Fail(400, "This attendance session has ended. Check-in is closed.", "AFTER_END");
         if (record.CheckInTime != null)
             return Fail(409, "You have already checked in for this session.", "ALREADY_CHECKED_IN");
@@ -808,14 +807,14 @@ public class AttendanceController(
                 "OUTSIDE_RADIUS");
         }
 
-        var isLate = AttendanceRules.ComputeFlags(session, utcNow, null).IsLate;
-        var status = AttendanceRules.DeriveStatus(utcNow, null, isLate, false, sessionEnded: false, sessionCancelled: false);
+        var isLate = AttendanceRules.ComputeFlags(session, nowPkt, null).IsLate;
+        var status = AttendanceRules.DeriveStatus(nowPkt, null, isLate, false, sessionEnded: false, sessionCancelled: false);
 
         // Conditional claim: exactly one concurrent check-in can win the row.
         var claimed = await db.AttendanceRecords
             .Where(r => r.Id == record.Id && r.CheckInTime == null)
             .ExecuteUpdateAsync(set => set
-                .SetProperty(r => r.CheckInTime, utcNow)
+                .SetProperty(r => r.CheckInTime, nowPkt)
                 .SetProperty(r => r.CheckInLatitude, (decimal)dto.Latitude.Value)
                 .SetProperty(r => r.CheckInLongitude, (decimal)dto.Longitude.Value)
                 .SetProperty(r => r.CheckInAccuracyMeters, dto.AccuracyMeters)
@@ -826,10 +825,10 @@ public class AttendanceController(
                 .SetProperty(r => r.LastDistanceMeters, Math.Round(distance, 1))
                 .SetProperty(r => r.LastLatitude, (decimal)dto.Latitude.Value)
                 .SetProperty(r => r.LastLongitude, (decimal)dto.Longitude.Value)
-                .SetProperty(r => r.LastLocationAt, utcNow)
+                .SetProperty(r => r.LastLocationAt, nowPkt)
                 .SetProperty(r => r.ConsecutiveOutsideReadings, 0)
                 .SetProperty(r => r.FirstOutsideAtUtc, (DateTime?)null)
-                .SetProperty(r => r.UpdatedAt, utcNow), ct);
+                .SetProperty(r => r.UpdatedAt, nowPkt), ct);
         if (claimed != 1)
             return Fail(409, "You have already checked in for this session.", "ALREADY_CHECKED_IN");
 
@@ -883,19 +882,19 @@ public class AttendanceController(
         if (record.CheckOutTime != null)
             return Fail(409, "You have already checked out of this session.", "ALREADY_CHECKED_OUT");
 
-        var utcNow = DateTime.UtcNow;
+        var nowPkt = AppClock.Now;
         var checkIn = record.CheckInTime.Value;
-        var duration = AttendanceRules.DurationMinutes(checkIn, utcNow);
-        var (isLate, leftEarly) = AttendanceRules.ComputeFlags(session, checkIn, utcNow);
-        var status = AttendanceRules.DeriveStatus(checkIn, utcNow, isLate, leftEarly,
-            sessionEnded: utcNow >= session.EndAtUtc,
+        var duration = AttendanceRules.DurationMinutes(checkIn, nowPkt);
+        var (isLate, leftEarly) = AttendanceRules.ComputeFlags(session, checkIn, nowPkt);
+        var status = AttendanceRules.DeriveStatus(checkIn, nowPkt, isLate, leftEarly,
+            sessionEnded: nowPkt >= session.EndAtUtc,
             sessionCancelled: session.Status == AttendanceSessionStatuses.Cancelled);
         var demoOut = isDemo && hasPosition;
 
         var claimed = await db.AttendanceRecords
             .Where(r => r.Id == record.Id && r.CheckOutTime == null)
             .ExecuteUpdateAsync(set => set
-                .SetProperty(r => r.CheckOutTime, utcNow)
+                .SetProperty(r => r.CheckOutTime, nowPkt)
                 .SetProperty(r => r.CheckOutLatitude, dto.Latitude == null ? (decimal?)null : (decimal)dto.Latitude.Value)
                 .SetProperty(r => r.CheckOutLongitude, dto.Longitude == null ? (decimal?)null : (decimal)dto.Longitude.Value)
                 .SetProperty(r => r.CheckOutAccuracyMeters, dto.AccuracyMeters)
@@ -906,7 +905,7 @@ public class AttendanceController(
                 .SetProperty(r => r.IsDemoAttendance, record.IsDemoCheckIn || demoOut)
                 .SetProperty(r => r.CheckOutSource, AttendanceCheckOutSources.Manual)
                 .SetProperty(r => r.AttendanceStatus, status)
-                .SetProperty(r => r.UpdatedAt, utcNow), ct);
+                .SetProperty(r => r.UpdatedAt, nowPkt), ct);
         if (claimed != 1)
             return Fail(409, "You have already checked out of this session.", "ALREADY_CHECKED_OUT");
 
@@ -953,15 +952,15 @@ public class AttendanceController(
         if (record.CheckOutTime != null)
             return Fail(409, "You have already checked out of this session.", "ALREADY_CHECKED_OUT");
 
-        var utcNow = DateTime.UtcNow;
+        var nowPkt = AppClock.Now;
         var distance = DistanceTo(session, dto.Latitude.Value, dto.Longitude.Value);
         var inside = distance <= session.RadiusMeters;
 
         record.LastDistanceMeters = Math.Round(distance, 1);
         record.LastLatitude = (decimal)dto.Latitude.Value;
         record.LastLongitude = (decimal)dto.Longitude.Value;
-        record.LastLocationAt = utcNow;
-        record.UpdatedAt = utcNow;
+        record.LastLocationAt = nowPkt;
+        record.UpdatedAt = nowPkt;
 
         var autoCheckedOut = false;
         if (inside)
@@ -977,7 +976,7 @@ public class AttendanceController(
         {
             if (record.ConsecutiveOutsideReadings == 0)
             {
-                record.FirstOutsideAtUtc = utcNow;
+                record.FirstOutsideAtUtc = nowPkt;
                 record.FirstOutsideLatitude = (decimal)dto.Latitude.Value;
                 record.FirstOutsideLongitude = (decimal)dto.Longitude.Value;
             }
@@ -990,7 +989,7 @@ public class AttendanceController(
             else
             {
                 // Confirmed exit: check out at the FIRST outside fix, not now.
-                var exitAt = record.FirstOutsideAtUtc ?? utcNow;
+                var exitAt = record.FirstOutsideAtUtc ?? nowPkt;
                 var exitLat = record.FirstOutsideLatitude;
                 var exitLng = record.FirstOutsideLongitude;
                 var checkIn = record.CheckInTime.Value;
@@ -1012,7 +1011,7 @@ public class AttendanceController(
                         .SetProperty(r => r.IsDemoAttendance, record.IsDemoCheckIn || isDemo)
                         .SetProperty(r => r.CheckOutSource, AttendanceCheckOutSources.Auto)
                         .SetProperty(r => r.AttendanceStatus, status)
-                        .SetProperty(r => r.UpdatedAt, utcNow), ct);
+                        .SetProperty(r => r.UpdatedAt, nowPkt), ct);
 
                 if (claimed == 1)
                 {
@@ -1079,12 +1078,11 @@ public class AttendanceController(
             return Fail(409, "Only an Incomplete record (checked in, never checked out, session ended) can be resolved.", "NOT_INCOMPLETE");
         }
 
-        var utcNow = DateTime.UtcNow;
+        var nowPkt = AppClock.Now;
+        // The client sends Pakistan time (a value with a +05:00 designator is
+        // converted; a bare value is already Pakistan time).
         var checkOutAt = dto.CheckOutAtUtc.HasValue
-            ? AttendanceRules.TruncateToSeconds(
-                dto.CheckOutAtUtc.Value.Kind == DateTimeKind.Unspecified
-                    ? DateTime.SpecifyKind(dto.CheckOutAtUtc.Value, DateTimeKind.Utc)
-                    : dto.CheckOutAtUtc.Value.ToUniversalTime())
+            ? AttendanceRules.TruncateToSeconds(AppClock.ToPkt(dto.CheckOutAtUtc.Value))
             : session.EndAtUtc;
 
         if (checkOutAt < record.CheckInTime.Value || checkOutAt > session.EndAtUtc)
@@ -1104,9 +1102,9 @@ public class AttendanceController(
                 .SetProperty(r => r.LeftEarly, leftEarly)
                 .SetProperty(r => r.CheckOutSource, AttendanceCheckOutSources.Manual)
                 .SetProperty(r => r.AttendanceStatus, status)
-                .SetProperty(r => r.ResolvedAt, utcNow)
+                .SetProperty(r => r.ResolvedAt, nowPkt)
                 .SetProperty(r => r.ResolvedBy, userId)
-                .SetProperty(r => r.UpdatedAt, utcNow), ct);
+                .SetProperty(r => r.UpdatedAt, nowPkt), ct);
         if (claimed != 1)
             return Fail(409, "This record has already been resolved or checked out.", "ALREADY_RESOLVED");
 
@@ -1158,11 +1156,11 @@ public class AttendanceController(
     /// </summary>
     private async Task<List<MemberSummary>> BuildMemberSummariesAsync(int groupId, int? onlyUserId, CancellationToken ct)
     {
-        var utcNow = DateTime.UtcNow;
+        var nowPkt = AppClock.Now;
         var endedSessionIds = await db.AttendanceSessions.AsNoTracking()
             .Where(s => s.GroupId == groupId
                         && s.Status != AttendanceSessionStatuses.Cancelled
-                        && s.EndAtUtc <= utcNow)
+                        && s.EndAtUtc <= nowPkt)
             .Select(s => s.Id)
             .ToListAsync(ct);
 
@@ -1196,9 +1194,9 @@ public class AttendanceController(
         if (!await attendance.IsLiveMemberAsync(groupId, userId, ct))
             return Fail(403, "You are not a member of this group.");
 
-        var utcNow = DateTime.UtcNow;
+        var nowPkt = AppClock.Now;
         var endedIds = await db.AttendanceSessions.AsNoTracking()
-            .Where(s => s.GroupId == groupId && s.Status == AttendanceSessionStatuses.Scheduled && s.EndAtUtc <= utcNow)
+            .Where(s => s.GroupId == groupId && s.Status == AttendanceSessionStatuses.Scheduled && s.EndAtUtc <= nowPkt)
             .Select(s => s.Id).ToListAsync(ct);
         foreach (var id in endedIds) await attendance.FinalizeSessionAsync(id, ct);
 
@@ -1207,11 +1205,11 @@ public class AttendanceController(
         var endedSessions = await db.AttendanceSessions.AsNoTracking()
             .CountAsync(s => s.GroupId == groupId
                              && s.Status != AttendanceSessionStatuses.Cancelled
-                             && s.EndAtUtc <= utcNow, ct);
+                             && s.EndAtUtc <= nowPkt, ct);
         var upcomingSessions = await db.AttendanceSessions.AsNoTracking()
             .CountAsync(s => s.GroupId == groupId
                              && s.Status == AttendanceSessionStatuses.Scheduled
-                             && s.EndAtUtc > utcNow, ct);
+                             && s.EndAtUtc > nowPkt, ct);
 
         // Overall percentage = mean of eligible members' percentages.
         var overall = members.Count == 0
@@ -1245,9 +1243,9 @@ public class AttendanceController(
             return Fail(403, "You are not a member of this group.");
         }
 
-        var utcNow = DateTime.UtcNow;
+        var nowPkt = AppClock.Now;
         var endedIds = await db.AttendanceSessions.AsNoTracking()
-            .Where(s => s.GroupId == groupId && s.Status == AttendanceSessionStatuses.Scheduled && s.EndAtUtc <= utcNow)
+            .Where(s => s.GroupId == groupId && s.Status == AttendanceSessionStatuses.Scheduled && s.EndAtUtc <= nowPkt)
             .Select(s => s.Id).ToListAsync(ct);
         foreach (var id in endedIds) await attendance.FinalizeSessionAsync(id, ct);
 
@@ -1291,9 +1289,9 @@ public class AttendanceController(
             if (!await attendance.IsLiveMemberAsync(groupId.Value, requesterId, ct) && !canManage)
                 return Fail(403, "You are not a member of this group.");
 
-            var utcNow = DateTime.UtcNow;
+            var nowPkt = AppClock.Now;
             var endedIds = await db.AttendanceSessions.AsNoTracking()
-                .Where(s => s.GroupId == groupId.Value && s.Status == AttendanceSessionStatuses.Scheduled && s.EndAtUtc <= utcNow)
+                .Where(s => s.GroupId == groupId.Value && s.Status == AttendanceSessionStatuses.Scheduled && s.EndAtUtc <= nowPkt)
                 .Select(s => s.Id).ToListAsync(ct);
             foreach (var id in endedIds) await attendance.FinalizeSessionAsync(id, ct);
         }
@@ -1324,7 +1322,7 @@ public class AttendanceController(
         var data = records.Select(r => (object)new
         {
             record = RecordView(r, MemberName(r.User)),
-            session = SessionView(r.Session, r.Session.Group?.Name, false, DateTime.UtcNow),
+            session = SessionView(r.Session, r.Session.Group?.Name, false, AppClock.Now),
             groupId = r.Session.GroupId,
         }).ToList();
 

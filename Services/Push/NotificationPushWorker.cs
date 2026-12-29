@@ -28,7 +28,7 @@ public sealed class NotificationPushWorker : BackgroundService
     /// <summary>How often idle-token housekeeping runs. Push delivery is event-driven.</summary>
     private static readonly TimeSpan HousekeepingInterval = TimeSpan.FromHours(12);
 
-    private DateTime _lastHousekeepingUtc = DateTime.MinValue;
+    private DateTime _lastHousekeeping = DateTime.MinValue;
 
     public NotificationPushWorker(
         IServiceScopeFactory scopeFactory,
@@ -62,9 +62,9 @@ public sealed class NotificationPushWorker : BackgroundService
 
                 await service.SendForNotificationAsync(notificationId, stoppingToken);
 
-                if (AppClock.UtcNow - _lastHousekeepingUtc > HousekeepingInterval)
+                if (AppClock.Now - _lastHousekeeping > HousekeepingInterval)
                 {
-                    _lastHousekeepingUtc = AppClock.UtcNow;
+                    _lastHousekeeping = AppClock.Now;
 
                     var dropped = await service.DeactivateIdleTokensAsync(stoppingToken);
 

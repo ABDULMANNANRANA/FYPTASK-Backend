@@ -100,7 +100,7 @@ public sealed class PushNotificationService
             token = token.Substring(0, 255);
         }
 
-        var now = AppClock.UtcNow;
+        var now = AppClock.Now;
         var normalisedPlatform = string.IsNullOrWhiteSpace(platform)
             ? "android"
             : platform.Trim().ToLowerInvariant();
@@ -169,7 +169,7 @@ public sealed class PushNotificationService
         if (row == null) return false;
 
         row.IsActive = false;
-        row.UpdatedAtUtc = AppClock.UtcNow;
+        row.UpdatedAtUtc = AppClock.Now;
 
         await _db.SaveChangesAsync(cancellationToken);
 
@@ -267,9 +267,8 @@ public sealed class PushNotificationService
             ["type"] = notification.Type ?? string.Empty,
             ["title"] = title,
             ["body"] = notification.Message ?? string.Empty,
-            // Timestamps travel as UTC ISO-8601; the phone converts to PKT for display.
-            ["sentAtUtc"] = DateTime.SpecifyKind(notification.SentAt, DateTimeKind.Utc)
-                .ToString("O", CultureInfo.InvariantCulture)
+            // Timestamps travel as Pakistan-time ISO-8601 (+05:00).
+            ["sentAtUtc"] = AppClock.ToIsoString(notification.SentAt)
         };
 
         if (notification.TaskId.HasValue)
@@ -315,7 +314,7 @@ public sealed class PushNotificationService
     {
         if (results.Count == 0) return;
 
-        var now = AppClock.UtcNow;
+        var now = AppClock.Now;
         var dirty = false;
 
         foreach (var result in results)
@@ -367,13 +366,13 @@ public sealed class PushNotificationService
     /// <summary>Housekeeping used by the worker: drops tokens idle for months.</summary>
     public async Task<int> DeactivateIdleTokensAsync(CancellationToken cancellationToken = default)
     {
-        var cutoff = AppClock.UtcNow - TokenIdleLimit;
+        var cutoff = AppClock.Now - TokenIdleLimit;
 
         return await _db.DeviceTokens
             .Where(t => t.IsActive && t.LastSeenAtUtc < cutoff)
             .ExecuteUpdateAsync(s => s
                 .SetProperty(t => t.IsActive, false)
-                .SetProperty(t => t.UpdatedAtUtc, AppClock.UtcNow), cancellationToken);
+                .SetProperty(t => t.UpdatedAtUtc, AppClock.Now), cancellationToken);
     }
 
     private static string? Trim(string? value, int max)

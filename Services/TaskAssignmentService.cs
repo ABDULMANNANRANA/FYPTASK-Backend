@@ -238,14 +238,14 @@ public sealed class TaskAssignmentService
         HashSet<int> excludeUserIds,
         DateTime now)
     {
-        var utcNow = TemporaryMembers.NowUtc();
+        var nowPkt = AppClock.Now;
 
         var members = await db.GroupMembers.AsNoTracking()
             .Where(m => m.GroupId == task.GroupId!.Value &&
                         m.UserId != null &&
                         m.User != null &&
                         m.User.IsActive == true)
-            .WhereLive(utcNow)
+            .WhereLive(nowPkt)
             .Select(m => new { UserId = m.UserId!.Value, m.User!.FirstName, m.User!.LastName })
             .Distinct()
             .ToListAsync();
@@ -287,7 +287,7 @@ public sealed class TaskAssignmentService
     public async Task<AssignmentStartResult> StartForNewTaskAsync(
         TodoSmartAlertsContext db, TodoTask task, int creatorId, int? timeoutMinutes)
     {
-        var now = DateTime.Now;
+        var now = AppClock.Now;
         var candidates = await ComputeCandidatesAsync(db, task, new HashSet<int>(), now);
 
         if (candidates.Count == 0)
@@ -337,13 +337,34 @@ public sealed class TaskAssignmentService
             return new AssignmentStartResult(false, "This task is no longer active.", null, null, null);
         }
 
+        // A task that already has an assignee is finished for the assignment
+        // engine. Starting or restarting an offer here would send the task out
+        // again while the accepted member still holds it (the "assigned, then
+        // exhausted / assigned to another" bug). Reassignment is a manual edit.
+        if (task.AssignedTo.HasValue)
+        {
+            var assignee = await db.Users.AsNoTracking()
+                .Where(u => u.Id == task.AssignedTo.Value)
+                .Select(u => new { u.FirstName, u.LastName })
+                .FirstOrDefaultAsync();
+            var assigneeName = assignee == null
+                ? "a group member"
+                : $"{assignee.FirstName} {assignee.LastName}".Trim();
+
+            return new AssignmentStartResult(
+                false,
+                $"This task is already assigned to {assigneeName}. Nearest-member assignment cannot be restarted for an assigned task. " +
+                "To change the assignee, edit the task manually.",
+                null, null, null);
+        }
+
         var (allowed, denialReason) = await CanManageAsync(db, task, requesterId);
         if (!allowed)
         {
             return new AssignmentStartResult(false, denialReason ?? "Only the task creator or a group admin can manage assignment.", null, null, null);
         }
 
-        var now = DateTime.Now;
+        var now = AppClock.Now;
 
         // One active process per task (also enforced by a filtered unique
         // index): a plain start refuses; a restart cancels the old process.
@@ -504,6 +525,46 @@ public sealed class TaskAssignmentService
             .ExecuteDeleteAsync();
     }
 
+    /// <summary>
+    /// Cancels every OTHER pending process for the task, together with its
+    /// pending offers, so at most one assignment chain can ever be live.
+    /// </summary>
+    private static async Task CancelOtherPendingProcessesAsync(
+        TodoSmartAlertsContext db, int taskId, int keepProcessId, DateTime now)
+    {
+        var otherProcessIds = await db.TaskAssignmentProcesses
+            .Where(p => p.TaskId == taskId && p.Id != keepProcessId && p.ProcessStatus == ProcessPending)
+            .Select(p => p.Id)
+            .ToListAsync();
+
+        if (otherProcessIds.Count == 0) return;
+
+        var pendingOffers = await db.TaskAssignmentRequests
+            .Where(r => otherProcessIds.Contains(r.ProcessId) && r.RequestStatus == RequestPending)
+            .Select(r => new { r.TaskId, r.OfferedToUserId })
+            .ToListAsync();
+
+        await db.TaskAssignmentRequests
+            .Where(r => otherProcessIds.Contains(r.ProcessId) && r.RequestStatus == RequestPending)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(r => r.RequestStatus, RequestCancelled)
+                .SetProperty(r => r.RespondedAt, now));
+
+        await db.TaskAssignmentProcesses
+            .Where(p => otherProcessIds.Contains(p.Id) && p.ProcessStatus == ProcessPending)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(p => p.ProcessStatus, ProcessCancelled)
+                .SetProperty(p => p.CompletedAt, now)
+                .SetProperty(p => p.CancelReason, "Task was assigned to another member")
+                .SetProperty(p => p.CurrentMemberUserId, (int?)null)
+                .SetProperty(p => p.CurrentRequestId, (int?)null));
+
+        foreach (var offer in pendingOffers)
+        {
+            await RetractOfferNotificationsAsync(db, offer.TaskId, offer.OfferedToUserId);
+        }
+    }
+
     private static void QueueOfferNotification(
         TodoSmartAlertsContext db, TodoTask task, TaskAssignmentRequest request, AssignmentCandidate recipient)
     {
@@ -519,7 +580,7 @@ public sealed class TaskAssignmentService
                 $"\"{task.Title}\" is {FormatDistance(recipient.DistanceInMeters)} away — respond before " +
                 request.ResponseDeadline.ToString("HH:mm") + ".",
             IsRead = false,
-            SentAt = DateTime.Now
+            SentAt = AppClock.Now
         });
     }
 
@@ -550,7 +611,7 @@ public sealed class TaskAssignmentService
             return new AssignmentActionResult(false, membershipFailure, request, request.Process);
         }
 
-        var now = DateTime.Now;
+        var now = AppClock.Now;
 
         if (request.Process.ProcessStatus != ProcessPending)
         {
@@ -628,6 +689,11 @@ public sealed class TaskAssignmentService
                 .SetProperty(r => r.RequestStatus, RequestCancelled)
                 .SetProperty(r => r.RespondedAt, now));
 
+        // Defensive: no other process for this task may stay live once a member
+        // holds it. Otherwise a stale chain could keep offering a task that is
+        // already assigned, and the creator would see the wrong state.
+        await CancelOtherPendingProcessesAsync(db, request.TaskId, request.ProcessId, now);
+
         // The alert has served its purpose — the assignee must not keep
         // a stale "you were offered" notification.
         await RetractOfferNotificationsAsync(db, request.TaskId, userId);
@@ -669,7 +735,7 @@ public sealed class TaskAssignmentService
             return new AssignmentActionResult(false, membershipFailure, request, request.Process);
         }
 
-        var now = DateTime.Now;
+        var now = AppClock.Now;
 
         if (request.RequestStatus == RequestDeclined)
         {
@@ -704,7 +770,7 @@ public sealed class TaskAssignmentService
         // The missed member must not keep seeing the offer alert.
         await RetractOfferNotificationsAsync(db, request.TaskId, request.OfferedToUserId);
 
-        var advance = await AdvanceAsync(db, request.ProcessId, requestId, DateTime.Now);
+        var advance = await AdvanceAsync(db, request.ProcessId, requestId, AppClock.Now);
 
         if (!advance.Moved && !advance.Exhausted)
         {
@@ -927,7 +993,7 @@ public sealed class TaskAssignmentService
 
         if (active == null) return false;
 
-        await CancelInternalAsync(db, active, DateTime.Now, reason);
+        await CancelInternalAsync(db, active, AppClock.Now, reason);
         return true;
     }
 
@@ -945,13 +1011,13 @@ public sealed class TaskAssignmentService
         if (task.CreatedBy == userId) return (true, null);
         if (!task.GroupId.HasValue) return (false, "Only the task creator can manage assignment of this task.");
 
-        var utcNow = TemporaryMembers.NowUtc();
+        var nowPkt = AppClock.Now;
 
         var isAdmin = await db.GroupMembers.AsNoTracking()
             .Where(m => m.GroupId == task.GroupId.Value &&
                         m.UserId == userId &&
                         m.Role == "Admin")
-            .WhereLive(utcNow)
+            .WhereLive(nowPkt)
             .AnyAsync();
 
         if (isAdmin) return (true, null);
@@ -967,17 +1033,35 @@ public sealed class TaskAssignmentService
     /// <summary>Active registered membership check used on every protected operation (spec §13).</summary>
     public static async Task<string?> MembershipFailureAsync(TodoSmartAlertsContext db, int groupId, int userId)
     {
-        var utcNow = TemporaryMembers.NowUtc();
+        var nowPkt = AppClock.Now;
 
         var isMember = await db.GroupMembers.AsNoTracking()
             .Where(m => m.GroupId == groupId &&
                         m.UserId == userId &&
                         m.User != null &&
                         m.User.IsActive == true)
-            .WhereLive(utcNow)
+            .WhereLive(nowPkt)
             .AnyAsync();
 
         return isMember ? null : "You are no longer an active member of this group.";
+    }
+
+    /// <summary>
+    /// Picks the process the status card should show. Once a member holds the
+    /// task, the process that assigned it is the truth. Otherwise show the
+    /// live (Pending) process, falling back to the newest one.
+    /// </summary>
+    private static TaskAssignmentProcess? SelectDisplayedProcess(
+        IReadOnlyList<TaskAssignmentProcess> newestFirst, int? assignedTo)
+    {
+        if (assignedTo.HasValue)
+        {
+            return newestFirst.FirstOrDefault(p => p.ProcessStatus == ProcessAssigned)
+                   ?? newestFirst.FirstOrDefault();
+        }
+
+        return newestFirst.FirstOrDefault(p => p.ProcessStatus == ProcessPending)
+               ?? newestFirst.FirstOrDefault();
     }
 
     // ============================================================
@@ -992,12 +1076,27 @@ public sealed class TaskAssignmentService
 
         if (task == null) return (false, false, null);
 
-        var process = await db.TaskAssignmentProcesses.AsNoTracking()
+        // Every process for this task, newest first. Which one is SHOWN is decided
+        // below, not by "newest wins": a later attempt must never hide the
+        // outcome that actually assigned the task.
+        var processes = await db.TaskAssignmentProcesses.AsNoTracking()
             .Include(p => p.Requests)
             .Where(p => p.TaskId == taskId)
             .OrderByDescending(p => p.StartedAt)
             .ThenByDescending(p => p.Id)
-            .FirstOrDefaultAsync();
+            .ToListAsync();
+
+        var process = SelectDisplayedProcess(processes, task.AssignedTo);
+
+        string? assignedToName = null;
+        if (task.AssignedTo.HasValue)
+        {
+            var assignee = await db.Users.AsNoTracking()
+                .Where(u => u.Id == task.AssignedTo.Value)
+                .Select(u => new { u.FirstName, u.LastName })
+                .FirstOrDefaultAsync();
+            assignedToName = assignee == null ? null : $"{assignee.FirstName} {assignee.LastName}".Trim();
+        }
 
         var (canManage, _) = await CanManageAsync(db, task, userId);
         var isTaskCreator = task.CreatedBy == userId;
@@ -1029,6 +1128,8 @@ public sealed class TaskAssignmentService
                 canManage,
                 isTaskCreator,
                 isCurrentRecipient,
+                assignedToUserId = task.AssignedTo,
+                assignedToName,
                 message = "No nearest-member assignment has been started for this task."
             });
         }
@@ -1049,6 +1150,8 @@ public sealed class TaskAssignmentService
             taskId,
             processId = process.Id,
             processStatus = process.ProcessStatus,
+            assignedToUserId = task.AssignedTo,
+            assignedToName,
             cancelReason = process.CancelReason,
             responseTimeoutMinutes = process.ResponseTimeoutMinutes,
             startedAt = process.StartedAt,
@@ -1143,7 +1246,7 @@ public sealed class TaskAssignmentService
     // ============================================================
     public async Task<int> SweepAsync(CancellationToken cancellationToken = default)
     {
-        var now = DateTime.Now;
+        var now = AppClock.Now;
         int advanced = 0;
 
         using var scope = _scopeFactory.CreateScope();
@@ -1191,7 +1294,7 @@ public sealed class TaskAssignmentService
                             r.ResponseDeadline < now)
                 .ExecuteUpdateAsync(s => s
                     .SetProperty(r => r.RequestStatus, RequestTimedOut)
-                    .SetProperty(r => r.RespondedAt, DateTime.Now), cancellationToken);
+                    .SetProperty(r => r.RespondedAt, AppClock.Now), cancellationToken);
 
             if (expired == 0)
             {
@@ -1203,7 +1306,7 @@ public sealed class TaskAssignmentService
             // The missed member must not keep seeing the offer alert.
             await RetractOfferNotificationsAsync(db, row.TaskId, row.OfferedToUserId);
 
-            var advance = await AdvanceAsync(db, row.ProcessId, row.Id, DateTime.Now);
+            var advance = await AdvanceAsync(db, row.ProcessId, row.Id, AppClock.Now);
             if (!advance.Moved && !advance.Exhausted)
             {
                 await transaction.RollbackAsync(cancellationToken);

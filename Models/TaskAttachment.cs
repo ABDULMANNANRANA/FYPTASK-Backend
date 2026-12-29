@@ -1,4 +1,5 @@
 ﻿using System;
+using TODOLISTAPI.Services;
 
 namespace TODOLISTAPI.Models;
 
@@ -32,7 +33,7 @@ namespace TODOLISTAPI.Models;
 ///                    NO ACTION keeps SQL Server's cascade paths
 ///                    unambiguous)
 ///
-/// UploadedAt is server local time (DateTime.Now), matching
+/// UploadedAt is server local time (AppClock.Now), matching
 /// Tasks.CreatedAt / Notifications.SentAt. Only the columns that
 /// are explicitly named *Utc elsewhere in this schema are UTC.
 /// ============================================================

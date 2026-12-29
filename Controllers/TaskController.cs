@@ -206,7 +206,7 @@ namespace TODOLISTAPI.Controllers
                 }
 
                 task.Status = "Done";
-                task.UpdatedAt = DateTime.Now;
+                task.UpdatedAt = AppClock.Now;
                 if (task.IsGroupArrival)
                 {
                     await _context.TaskDemoTrips.Where(d => d.TaskId == task.Id)
@@ -303,7 +303,7 @@ namespace TODOLISTAPI.Controllers
                             ? $"You completed the task \"{task.Title}\"."
                             : $"{doneByName} completed the task \"{task.Title}\".",
                         IsRead = false,
-                        SentAt = DateTime.Now
+                        SentAt = AppClock.Now
                     });
                 }
 
@@ -459,7 +459,7 @@ namespace TODOLISTAPI.Controllers
                 if (!string.Equals(parentTask.Status, "Done", StringComparison.OrdinalIgnoreCase))
                 {
                     parentTask.Status = "Done";
-                    parentTask.UpdatedAt = DateTime.Now;
+                    parentTask.UpdatedAt = AppClock.Now;
                     await _context.SaveChangesAsync();
                 }
 
@@ -493,7 +493,7 @@ namespace TODOLISTAPI.Controllers
                 // Temporary members disappear from every list the moment
                 // their 24 hours are up, including the badge count on the
                 // groups screen.
-                var utcNow = TemporaryMembers.NowUtc();
+                var nowPkt = AppClock.Now;
 
                 var groups = await _context.GroupsUsers
                     .Where(g => g.CreatedBy == userId.Value ||
@@ -508,11 +508,11 @@ namespace TODOLISTAPI.Controllers
                         createdAt = g.CreatedAt,
                         memberCount = g.GroupMembers.Count(m =>
                             !m.IsTemporary ||
-                            (m.ExpiresAtUtc != null && m.ExpiresAtUtc > utcNow)),
+                            (m.ExpiresAtUtc != null && m.ExpiresAtUtc > nowPkt)),
                         members = g.GroupMembers
                         .Where(m =>
                             !m.IsTemporary ||
-                            (m.ExpiresAtUtc != null && m.ExpiresAtUtc > utcNow))
+                            (m.ExpiresAtUtc != null && m.ExpiresAtUtc > nowPkt))
                         .Select(m => new
                         {
                             id = m.Id,
@@ -565,7 +565,7 @@ namespace TODOLISTAPI.Controllers
                     return NotFound(new { success = false, message = "Group not found." });
                 }
 
-                var today = DateOnly.FromDateTime(DateTime.Today);
+                var today = AppClock.Today;
 
                 // Feature 8 privacy: any task with a nearest-member assignment process
                 // is PRIVATE. Only the task creator and the currently selected / assigned
@@ -695,7 +695,7 @@ namespace TODOLISTAPI.Controllers
                     });
                 }
 
-                var today = DateOnly.FromDateTime(DateTime.Today);
+                var today = AppClock.Today;
 
                 IQueryable<Models.Task> query = _context.Tasks
                     .AsNoTracking()
@@ -1246,7 +1246,7 @@ namespace TODOLISTAPI.Controllers
                 }
 
                 task.Priority = priority;
-                task.UpdatedAt = DateTime.Now;
+                task.UpdatedAt = AppClock.Now;
 
                 await _context.SaveChangesAsync();
 
@@ -1505,19 +1505,19 @@ namespace TODOLISTAPI.Controllers
                 }
 
                 DateTime wakeTime =
-                    DateTime.Now.AddMinutes(request.MinutesToSnooze);
+                    AppClock.Now.AddMinutes(request.MinutesToSnooze);
 
                 var snoozeLog = new SnoozeLog
                 {
                     TaskId = task.Id,
                     UserId = userId.Value,
-                    SnoozedAt = DateTime.Now,
+                    SnoozedAt = AppClock.Now,
                     WakeAt = wakeTime
                 };
 
                 _context.SnoozeLogs.Add(snoozeLog);
 
-                task.UpdatedAt = DateTime.Now;
+                task.UpdatedAt = AppClock.Now;
 
                 await _context.SaveChangesAsync();
 
@@ -1987,7 +1987,7 @@ namespace TODOLISTAPI.Controllers
                         Type = "TaskPicked",
                         Message = $"{userName} picked the task \"{task.Title}\".",
                         IsRead = false,
-                        SentAt = DateTime.Now
+                        SentAt = AppClock.Now
                     });
                 }
 
@@ -2122,14 +2122,14 @@ namespace TODOLISTAPI.Controllers
                         Type = "TaskIgnored",
                         Message = $"{userName} ignored the task \"{task.Title}\".",
                         IsRead = false,
-                        SentAt = DateTime.Now
+                        SentAt = AppClock.Now
                     });
                 }
 
                 if (!task.GroupId.HasValue)
                 {
                     task.Status = "Ignored";
-                    task.UpdatedAt = DateTime.Now;
+                    task.UpdatedAt = AppClock.Now;
                 }
 
                 await _context.SaveChangesAsync();
@@ -2314,7 +2314,7 @@ namespace TODOLISTAPI.Controllers
                         TaskId = taskId,
                         MentionedUserId = mentionedUser.Id,
                         MentionedBy = currentUserId,
-                        MentionedAt = DateTime.Now
+                        MentionedAt = AppClock.Now
                     };
 
                     newMentions.Add(mention);
@@ -2327,7 +2327,7 @@ namespace TODOLISTAPI.Controllers
                         Type = "Mention",
                         Message = $"{senderName} mentioned you in task \"{taskTitle}\".",
                         IsRead = false,
-                        SentAt = DateTime.Now
+                        SentAt = AppClock.Now
                     };
 
                     newNotifications.Add(notification);
@@ -2537,12 +2537,12 @@ namespace TODOLISTAPI.Controllers
                 return true;
             }
 
-            var utcNow = TemporaryMembers.NowUtc();
+            var nowPkt = AppClock.Now;
 
             return await _context.GroupMembers
                 .AsNoTracking()
                 .Where(m => m.GroupId == groupId.Value && m.UserId == userId)
-                .WhereLive(utcNow)
+                .WhereLive(nowPkt)
                 .AnyAsync(cancellationToken);
         }
 
@@ -2651,7 +2651,7 @@ namespace TODOLISTAPI.Controllers
                     TaskId = taskId,
                     UserId = userId.Value,
                     CommentText = dto.CommentText!.Trim(),
-                    CreatedAt = DateTime.Now,
+                    CreatedAt = AppClock.Now,
                     UpdatedAt = null
                 };
 
@@ -2730,7 +2730,7 @@ namespace TODOLISTAPI.Controllers
                     .FirstAsync(c => c.Id == commentId, cancellationToken);
 
                 comment.CommentText = dto.CommentText!.Trim();
-                comment.UpdatedAt = DateTime.Now;
+                comment.UpdatedAt = AppClock.Now;
                 await _context.SaveChangesAsync(cancellationToken);
 
                 var authorName = await _context.Users
@@ -2851,7 +2851,7 @@ namespace TODOLISTAPI.Controllers
                     return Forbid();
                 }
 
-                var utcNow = TemporaryMembers.NowUtc();
+                var nowPkt = AppClock.Now;
 
                 var members = await (
                     from gm in _context.GroupMembers
@@ -2860,7 +2860,7 @@ namespace TODOLISTAPI.Controllers
                     from u in userJoin.DefaultIfEmpty()
                     where gm.GroupId == groupId &&
                           (!gm.IsTemporary ||
-                           (gm.ExpiresAtUtc != null && gm.ExpiresAtUtc > utcNow))
+                           (gm.ExpiresAtUtc != null && gm.ExpiresAtUtc > nowPkt))
                     select new
                     {
                         id = gm.Id,
@@ -2882,7 +2882,7 @@ namespace TODOLISTAPI.Controllers
                         expiresAtUtc = gm.ExpiresAtUtc,
                         hoursRemaining = (!gm.IsTemporary || gm.ExpiresAtUtc == null)
                             ? (int?)null
-                            : (int?)EF.Functions.DateDiffHour(utcNow, gm.ExpiresAtUtc.Value)
+                            : (int?)EF.Functions.DateDiffHour(nowPkt, gm.ExpiresAtUtc.Value)
                     }
                 ).ToListAsync();
 
@@ -3241,7 +3241,7 @@ namespace TODOLISTAPI.Controllers
                                 t.Status != "Done")
                     .ExecuteUpdateAsync(s => s
                         .SetProperty(t => t.AssignedTo, (int?)null)
-                        .SetProperty(t => t.UpdatedAt, DateTime.Now));
+                        .SetProperty(t => t.UpdatedAt, AppClock.Now));
 
                 await _context.GroupMembers
                     .Where(m => m.GroupId == id && m.UserId == userId.Value)
@@ -3488,7 +3488,7 @@ namespace TODOLISTAPI.Controllers
                     return BadRequest(new { success = false, message = "A non-time-based recurring task cannot have a due time." });
                 }
 
-                var now = DateTime.Now;
+                var now = AppClock.Now;
 
                 series.RecurrenceType = recurrenceType;
                 series.DaysOfWeek = recurrenceType == TaskRecurrenceTypes.Weekly
@@ -3605,10 +3605,10 @@ namespace TODOLISTAPI.Controllers
                 }
 
                 series.IsActive = false;
-                series.StoppedAt = DateTime.Now;
+                series.StoppedAt = AppClock.Now;
                 series.StoppedBy = userId.Value;
                 series.NextOccurrenceDate = null;
-                series.UpdatedAt = DateTime.Now;
+                series.UpdatedAt = AppClock.Now;
 
                 await _context.SaveChangesAsync();
 
@@ -3669,7 +3669,7 @@ namespace TODOLISTAPI.Controllers
                     return StatusCode(403, new { success = false, message = "Only the task owner or a group member can resume this recurrence." });
                 }
 
-                var now = DateTime.Now;
+                var now = AppClock.Now;
                 var today = DateOnly.FromDateTime(now);
 
                 series.IsActive = true;
@@ -3841,7 +3841,7 @@ namespace TODOLISTAPI.Controllers
                     reportType = "Personal",
                     title = "Personal Task Report",
                     groupName = (string?)null,
-                    generatedAt = DateTime.Now,
+                    generatedAt = AppClock.Now,
                     startDate = start,
                     endDate = end,
                     statusFilter = string.IsNullOrEmpty(normalizedStatus) ? "All" : normalizedStatus,
@@ -3902,11 +3902,11 @@ namespace TODOLISTAPI.Controllers
                     return NotFound(new { success = false, message = "Group not found." });
                 }
 
-                var utcNow = TemporaryMembers.NowUtc();
+                var nowPkt = AppClock.Now;
                 var isCreator = group.CreatedBy == userId.Value;
                 var isMember = await _context.GroupMembers
                     .Where(m => m.GroupId == groupId && m.UserId == userId.Value)
-                    .WhereLive(utcNow)
+                    .WhereLive(nowPkt)
                     .AnyAsync();
 
                 if (!isCreator && !isMember)
@@ -3989,7 +3989,7 @@ namespace TODOLISTAPI.Controllers
                     reportType = "Group",
                     title = "Group Task Report",
                     groupName = group.Name,
-                    generatedAt = DateTime.Now,
+                    generatedAt = AppClock.Now,
                     startDate = start,
                     endDate = end,
                     statusFilter = string.IsNullOrEmpty(normalizedStatus) ? "All" : normalizedStatus,
@@ -4231,7 +4231,7 @@ namespace TODOLISTAPI.Controllers
 //                }
 
 //                task.Status = "Done";
-//                task.UpdatedAt = DateTime.Now;
+//                task.UpdatedAt = AppClock.Now;
 
 //                var doneBy = await _context.Users
 //                    .FirstOrDefaultAsync(u => u.Id == userId.Value);
@@ -4323,7 +4323,7 @@ namespace TODOLISTAPI.Controllers
 //                            ? $"You completed the task \"{task.Title}\"."
 //                            : $"{doneByName} completed the task \"{task.Title}\".",
 //                        IsRead = false,
-//                        SentAt = DateTime.Now
+//                        SentAt = AppClock.Now
 //                    });
 //                }
 
@@ -4421,7 +4421,7 @@ namespace TODOLISTAPI.Controllers
 //                    return NotFound(new { success = false, message = "Group not found." });
 //                }
 
-//                var today = DateOnly.FromDateTime(DateTime.Today);
+//                var today = AppClock.Today;
 
 //                IQueryable<Models.Task> query = _context.Tasks
 //                    .AsNoTracking()
@@ -4512,7 +4512,7 @@ namespace TODOLISTAPI.Controllers
 //                    });
 //                }
 
-//                var today = DateOnly.FromDateTime(DateTime.Today);
+//                var today = AppClock.Today;
 
 //                IQueryable<Models.Task> query = _context.Tasks
 //                    .AsNoTracking()
@@ -5026,19 +5026,19 @@ namespace TODOLISTAPI.Controllers
 //                }
 
 //                DateTime wakeTime =
-//                    DateTime.Now.AddMinutes(request.MinutesToSnooze);
+//                    AppClock.Now.AddMinutes(request.MinutesToSnooze);
 
 //                var snoozeLog = new SnoozeLog
 //                {
 //                    TaskId = task.Id,
 //                    UserId = userId.Value,
-//                    SnoozedAt = DateTime.Now,
+//                    SnoozedAt = AppClock.Now,
 //                    WakeAt = wakeTime
 //                };
 
 //                _context.SnoozeLogs.Add(snoozeLog);
 
-//                task.UpdatedAt = DateTime.Now;
+//                task.UpdatedAt = AppClock.Now;
 
 //                await _context.SaveChangesAsync();
 
@@ -5443,7 +5443,7 @@ namespace TODOLISTAPI.Controllers
 //                        Type = "TaskPicked",
 //                        Message = $"{userName} picked the task \"{task.Title}\".",
 //                        IsRead = false,
-//                        SentAt = DateTime.Now
+//                        SentAt = AppClock.Now
 //                    });
 //                }
 
@@ -5578,14 +5578,14 @@ namespace TODOLISTAPI.Controllers
 //                        Type = "TaskIgnored",
 //                        Message = $"{userName} ignored the task \"{task.Title}\".",
 //                        IsRead = false,
-//                        SentAt = DateTime.Now
+//                        SentAt = AppClock.Now
 //                    });
 //                }
 
 //                if (!task.GroupId.HasValue)
 //                {
 //                    task.Status = "Ignored";
-//                    task.UpdatedAt = DateTime.Now;
+//                    task.UpdatedAt = AppClock.Now;
 //                }
 
 //                await _context.SaveChangesAsync();
@@ -5770,7 +5770,7 @@ namespace TODOLISTAPI.Controllers
 //                        TaskId = taskId,
 //                        MentionedUserId = mentionedUser.Id,
 //                        MentionedBy = currentUserId,
-//                        MentionedAt = DateTime.Now
+//                        MentionedAt = AppClock.Now
 //                    };
 
 //                    newMentions.Add(mention);
@@ -5783,7 +5783,7 @@ namespace TODOLISTAPI.Controllers
 //                        Type = "Mention",
 //                        Message = $"{senderName} mentioned you in task \"{taskTitle}\".",
 //                        IsRead = false,
-//                        SentAt = DateTime.Now
+//                        SentAt = AppClock.Now
 //                    };
 
 //                    newNotifications.Add(notification);
@@ -6238,7 +6238,7 @@ namespace TODOLISTAPI.Controllers
 //                                t.Status != "Done")
 //                    .ExecuteUpdateAsync(s => s
 //                        .SetProperty(t => t.AssignedTo, (int?)null)
-//                        .SetProperty(t => t.UpdatedAt, DateTime.Now));
+//                        .SetProperty(t => t.UpdatedAt, AppClock.Now));
 
 //                await _context.GroupMembers
 //                    .Where(m => m.GroupId == id && m.UserId == userId.Value)

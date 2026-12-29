@@ -57,52 +57,37 @@ public static class AttendanceRules
     public const int MaxLocationNameLength = 200;
 
     /// <summary>
-    /// Converts the session's wall-clock date/times into UTC instants.
-    /// <paramref name="utcOffsetMinutes"/> is "local time is UTC + this
-    /// many minutes" as reported by the creating device
-    /// (-new Date().getTimezoneOffset() in JS; Pakistan = +300).
-    /// When absent, the wall-clock values are interpreted in the
-    /// server's local timezone — the same convention the rest of this
-    /// API uses for DueDate/DueTime. Results are truncated to whole
-    /// seconds (SQL datetime rounding) and Kind=Utc.
+    /// Returns the session window as Pakistan wall-clock instants.
+    /// <paramref name="utcOffsetMinutes"/> is accepted for API compatibility
+    /// and IGNORED: the app runs on Pakistan time everywhere.
+    /// Results are truncated to whole seconds (SQL datetime rounding).
     /// </summary>
-    public static (DateTime StartAtUtc, DateTime EndAtUtc) ToUtcWindow(
+    public static (DateTime StartAtUtc, DateTime EndAtUtc) ToPktWindow(
         DateOnly date, TimeOnly start, TimeOnly end, int? utcOffsetMinutes)
     {
         var startWall = DateTime.SpecifyKind(date.ToDateTime(start), DateTimeKind.Unspecified);
         var endWall = DateTime.SpecifyKind(date.ToDateTime(end), DateTimeKind.Unspecified);
 
-        DateTime startUtc, endUtc;
-        if (utcOffsetMinutes.HasValue)
-        {
-            var offset = TimeSpan.FromMinutes(utcOffsetMinutes.Value);
-            startUtc = DateTime.SpecifyKind(startWall - offset, DateTimeKind.Utc);
-            endUtc = DateTime.SpecifyKind(endWall - offset, DateTimeKind.Utc);
-        }
-        else
-        {
-            startUtc = TimeZoneInfo.ConvertTimeToUtc(startWall);
-            endUtc = TimeZoneInfo.ConvertTimeToUtc(endWall);
-        }
-
-        return (TruncateToSeconds(startUtc), TruncateToSeconds(endUtc));
+        // The session is a Pakistan wall-clock window. The device's own UTC
+        // offset is deliberately ignored, so every phone sees the same window.
+        return (TruncateToSeconds(startWall), TruncateToSeconds(endWall));
     }
 
     public static DateTime TruncateToSeconds(DateTime value) =>
-        new(value.Year, value.Month, value.Day, value.Hour, value.Minute, value.Second, DateTimeKind.Utc);
+        new(value.Year, value.Month, value.Day, value.Hour, value.Minute, value.Second, DateTimeKind.Unspecified);
 
     /// <summary>
     /// Display status of a session right now. Stored Status only ever
     /// holds Scheduled / Completed / Cancelled; "Active" is derived so
     /// it can never go stale between sweeps.
     /// </summary>
-    public static string EffectiveSessionStatus(AttendanceSession session, DateTime utcNow) =>
+    public static string EffectiveSessionStatus(AttendanceSession session, DateTime nowPkt) =>
         session.Status switch
         {
             AttendanceSessionStatuses.Cancelled => AttendanceSessionStatuses.Cancelled,
             AttendanceSessionStatuses.Completed => AttendanceSessionStatuses.Completed,
-            _ => utcNow >= session.EndAtUtc ? AttendanceSessionStatuses.Completed
-                : utcNow >= session.StartAtUtc ? "Active"
+            _ => nowPkt >= session.EndAtUtc ? AttendanceSessionStatuses.Completed
+                : nowPkt >= session.StartAtUtc ? "Active"
                 : AttendanceSessionStatuses.Scheduled,
         };
 
@@ -186,12 +171,12 @@ public sealed class AttendanceService(TodoSmartAlertsContext db, ILogger<Attenda
     /// <summary>Creator OR live member — may see the group's attendance at all.</summary>
     public async Task<bool> IsLiveMemberAsync(int groupId, int userId, CancellationToken ct = default)
     {
-        var utcNow = TemporaryMembers.NowUtc();
+        var nowPkt = AppClock.Now;
         return await db.GroupsUsers.AsNoTracking().AnyAsync(
             g => g.Id == groupId &&
                  (g.CreatedBy == userId ||
                   g.GroupMembers.Any(m => m.UserId == userId &&
-                      (!m.IsTemporary || (m.ExpiresAtUtc != null && m.ExpiresAtUtc > utcNow)))),
+                      (!m.IsTemporary || (m.ExpiresAtUtc != null && m.ExpiresAtUtc > nowPkt)))),
             ct);
     }
 
@@ -202,7 +187,7 @@ public sealed class AttendanceService(TodoSmartAlertsContext db, ILogger<Attenda
     /// </summary>
     public async Task<bool> IsGroupAdminAsync(int groupId, int userId, CancellationToken ct = default)
     {
-        var utcNow = TemporaryMembers.NowUtc();
+        var nowPkt = AppClock.Now;
         var group = await db.GroupsUsers.AsNoTracking()
             .Where(g => g.Id == groupId)
             .Select(g => new { g.CreatedBy })
@@ -210,7 +195,7 @@ public sealed class AttendanceService(TodoSmartAlertsContext db, ILogger<Attenda
         if (group == null) return false;
         if (group.CreatedBy == userId) return true;
 
-        return await db.GroupMembers.AsNoTracking().WhereLive(utcNow).AnyAsync(
+        return await db.GroupMembers.AsNoTracking().WhereLive(nowPkt).AnyAsync(
             m => m.GroupId == groupId && m.UserId == userId && m.Role == "Admin", ct);
     }
 
@@ -223,7 +208,7 @@ public sealed class AttendanceService(TodoSmartAlertsContext db, ILogger<Attenda
     /// </summary>
     public async Task<List<int>> EligibleMemberIdsAsync(int groupId, CancellationToken ct = default)
     {
-        var utcNow = TemporaryMembers.NowUtc();
+        var nowPkt = AppClock.Now;
         var group = await db.GroupsUsers.AsNoTracking()
             .Where(g => g.Id == groupId)
             .Select(g => new { g.CreatedBy })
@@ -232,7 +217,7 @@ public sealed class AttendanceService(TodoSmartAlertsContext db, ILogger<Attenda
 
         var ids = await db.GroupMembers.AsNoTracking()
             .Where(m => m.GroupId == groupId && m.UserId != null)
-            .WhereLive(utcNow)
+            .WhereLive(nowPkt)
             .Select(m => m.UserId!.Value)
             .Distinct()
             .ToListAsync(ct);
@@ -259,7 +244,7 @@ public sealed class AttendanceService(TodoSmartAlertsContext db, ILogger<Attenda
             Type = type,
             Message = message,
             IsRead = false,
-            SentAt = DateTime.Now,
+            SentAt = AppClock.Now,
         });
     }
 
@@ -268,7 +253,7 @@ public sealed class AttendanceService(TodoSmartAlertsContext db, ILogger<Attenda
     // ------------------------------------------------------------
 
     /// <summary>Recomputes a record's flags (if it has the relevant instants) and primary status.</summary>
-    public void RefreshRecord(AttendanceSession session, AttendanceRecord record, DateTime utcNow)
+    public void RefreshRecord(AttendanceSession session, AttendanceRecord record, DateTime nowPkt)
     {
         if (record.CheckInTime != null)
         {
@@ -279,11 +264,11 @@ public sealed class AttendanceService(TodoSmartAlertsContext db, ILogger<Attenda
             record.LeftEarly = AttendanceRules.ComputeFlags(session, record.CheckInTime, record.CheckOutTime).LeftEarly;
         }
 
-        var ended = utcNow >= session.EndAtUtc || session.Status == AttendanceSessionStatuses.Completed;
+        var ended = nowPkt >= session.EndAtUtc || session.Status == AttendanceSessionStatuses.Completed;
         record.AttendanceStatus = AttendanceRules.DeriveStatus(
             record.CheckInTime, record.CheckOutTime, record.IsLate, record.LeftEarly,
             ended, session.Status == AttendanceSessionStatuses.Cancelled);
-        record.UpdatedAt = utcNow;
+        record.UpdatedAt = nowPkt;
     }
 
     /// <summary>
@@ -296,11 +281,11 @@ public sealed class AttendanceService(TodoSmartAlertsContext db, ILogger<Attenda
     /// </summary>
     public async Task<int> FinalizeSessionAsync(int sessionId, CancellationToken ct = default)
     {
-        var utcNow = DateTime.UtcNow;
+        var nowPkt = AppClock.Now;
         var session = await db.AttendanceSessions
             .FirstOrDefaultAsync(s => s.Id == sessionId, ct);
         if (session == null || session.Status == AttendanceSessionStatuses.Cancelled) return 0;
-        if (utcNow < session.EndAtUtc) return 0;
+        if (nowPkt < session.EndAtUtc) return 0;
 
         if (session.Status != AttendanceSessionStatuses.Completed)
         {
@@ -308,7 +293,7 @@ public sealed class AttendanceService(TodoSmartAlertsContext db, ILogger<Attenda
                 .Where(s => s.Id == sessionId && s.Status == AttendanceSessionStatuses.Scheduled)
                 .ExecuteUpdateAsync(set => set
                     .SetProperty(s => s.Status, AttendanceSessionStatuses.Completed)
-                    .SetProperty(s => s.UpdatedAt, utcNow), ct);
+                    .SetProperty(s => s.UpdatedAt, nowPkt), ct);
             if (claimed != 1) return 0; // another worker won the race
             session.Status = AttendanceSessionStatuses.Completed;
         }
@@ -321,7 +306,7 @@ public sealed class AttendanceService(TodoSmartAlertsContext db, ILogger<Attenda
         foreach (var record in records)
         {
             var before = record.AttendanceStatus;
-            RefreshRecord(session, record, utcNow);
+            RefreshRecord(session, record, nowPkt);
             if (record.AttendanceStatus == before) continue;
 
             transitioned++;
@@ -358,13 +343,13 @@ public sealed class AttendanceService(TodoSmartAlertsContext db, ILogger<Attenda
     /// </summary>
     public async Task<int> NotifyApproachingSessionsAsync(CancellationToken ct = default)
     {
-        var utcNow = DateTime.UtcNow;
-        var windowEnd = utcNow.AddMinutes(AttendanceRules.ApproachingWindowMinutes);
+        var nowPkt = AppClock.Now;
+        var windowEnd = nowPkt.AddMinutes(AttendanceRules.ApproachingWindowMinutes);
 
         var candidates = await db.AttendanceSessions.AsNoTracking()
             .Where(s => s.Status == AttendanceSessionStatuses.Scheduled
                         && s.StartNotifiedAt == null
-                        && s.StartAtUtc > utcNow && s.StartAtUtc <= windowEnd)
+                        && s.StartAtUtc > nowPkt && s.StartAtUtc <= windowEnd)
             .Select(s => s.Id)
             .ToListAsync(ct);
 
@@ -373,7 +358,7 @@ public sealed class AttendanceService(TodoSmartAlertsContext db, ILogger<Attenda
         {
             var claimed = await db.AttendanceSessions
                 .Where(s => s.Id == sessionId && s.StartNotifiedAt == null)
-                .ExecuteUpdateAsync(set => set.SetProperty(s => s.StartNotifiedAt, utcNow), ct);
+                .ExecuteUpdateAsync(set => set.SetProperty(s => s.StartNotifiedAt, nowPkt), ct);
             if (claimed != 1) continue;
 
             var session = await db.AttendanceSessions.FirstAsync(s => s.Id == sessionId, ct);

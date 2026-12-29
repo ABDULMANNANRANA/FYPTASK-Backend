@@ -7,6 +7,7 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text;
 using TODOLISTAPI.Models;
+using TODOLISTAPI.Services;
 
 namespace TODOLISTAPI.Controllers
 {
@@ -127,7 +128,7 @@ namespace TODOLISTAPI.Controllers
                 Email = request.Email.Trim(),
                 PhoneNumber = request.PhoneNumber,
                 Password = request.Password, // Hash in production
-                CreatedAt = DateTime.Now,
+                CreatedAt = AppClock.Now,
                 IsActive = true
             };
 
@@ -180,7 +181,8 @@ namespace TODOLISTAPI.Controllers
                 issuer: jwtIssuer,
                 audience: jwtAudience,
                 claims: claims,
-                expires: DateTime.UtcNow.AddDays(30),
+                // JWT exp is an absolute instant, so convert the PKT wall time to UTC here.
+                expires: AppClock.ToUtc(AppClock.Now.AddDays(30)),
                 signingCredentials: credentials
             );
 
@@ -405,7 +407,7 @@ namespace TODOLISTAPI.Controllers
 //                Email = request.Email.Trim(),
 //                PhoneNumber = request.PhoneNumber,
 //                Password = request.Password, // Hash in production
-//                CreatedAt = DateTime.Now,
+//                CreatedAt = AppClock.Now,
 //                IsActive = true
 //            };
 
@@ -458,7 +460,7 @@ namespace TODOLISTAPI.Controllers
 //                issuer: jwtIssuer,
 //                audience: jwtAudience,
 //                claims: claims,
-//                expires: DateTime.UtcNow.AddDays(30),
+//                expires: AppClock.Now.AddDays(30),
 //                signingCredentials: credentials
 //            );
 
@@ -637,7 +639,7 @@ namespace TODOLISTAPI.Controllers
 ////                Email = request.Email.Trim(),
 ////                PhoneNumber = request.PhoneNumber,
 ////                Password = request.Password, // Hash in production
-////                CreatedAt = DateTime.Now,
+////                CreatedAt = AppClock.Now,
 ////                IsActive = true
 ////            };
 
@@ -677,7 +679,7 @@ namespace TODOLISTAPI.Controllers
 ////                issuer: "TodoSmartAlerts",
 ////                audience: "TodoSmartAlertsUsers",
 ////                claims: claims,
-////                expires: DateTime.UtcNow.AddDays(30),
+////                expires: AppClock.Now.AddDays(30),
 ////                signingCredentials: credentials
 ////            );
 

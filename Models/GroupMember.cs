@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using TODOLISTAPI.Services;
 
 namespace TODOLISTAPI.Models;
 
@@ -34,7 +35,7 @@ public partial class GroupMember
     // migration to perform, only a schema change.
     //
     // ExpiresAtUtc is ALWAYS written and compared in UTC. The rest of
-    // this schema uses DateTime.Now (server local time); mixing the
+    // this schema uses AppClock.Now (server local time); mixing the
     // two would shift every countdown by the server's UTC offset, so
     // these two columns are strictly UTC-only. See the comment on
     // TemporaryMemberSweeper for the reasoning.

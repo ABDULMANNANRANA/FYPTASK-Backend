@@ -139,11 +139,11 @@ public sealed class GroupArrivalService(TodoSmartAlertsContext db, ILogger<Group
             return false;
         }
 
-        var utcNow = DateTime.UtcNow;
+        var nowPkt = AppClock.Now;
 
         return await db.GroupMembers
             .Where(m => m.GroupId == task.GroupId.Value && m.UserId == userId)
-            .WhereLive(utcNow)
+            .WhereLive(nowPkt)
             .AnyAsync(ct);
     }
 
@@ -205,12 +205,12 @@ public sealed class GroupArrivalService(TodoSmartAlertsContext db, ILogger<Group
         var accuracy = Math.Max(0, accuracyMeters ?? 0);
         bool inside = distance + accuracy <= task.GeofenceRadiusMeters;
 
-        var utcNow = DateTime.UtcNow;
+        var nowPkt = AppClock.Now;
 
         member.LastLatitude = (decimal)latitude;
         member.LastLongitude = (decimal)longitude;
         member.LastAccuracyMeters = accuracyMeters.HasValue ? (decimal)accuracyMeters.Value : null;
-        member.LastLocationAt = utcNow;
+        member.LastLocationAt = nowPkt;
         member.LastDistanceMeters = distance;
 
         // Keep the live arrival state current until the task is marked Done.
@@ -223,7 +223,7 @@ public sealed class GroupArrivalService(TodoSmartAlertsContext db, ILogger<Group
             {
                 member.HasArrived = true;
                 member.LeftLocation = false;
-                member.ArrivedAt = utcNow;
+                member.ArrivedAt = nowPkt;
             }
             else if (distance - accuracy > task.GeofenceRadiusMeters + 20 && member.HasArrived)
             {
@@ -254,7 +254,7 @@ public sealed class GroupArrivalService(TodoSmartAlertsContext db, ILogger<Group
             if (!string.Equals(task.GroupArrivalStatus, currentStatus, StringComparison.OrdinalIgnoreCase))
             {
                 task.GroupArrivalStatus = currentStatus;
-                task.UpdatedAt = DateTime.Now;
+                task.UpdatedAt = AppClock.Now;
                 await db.SaveChangesAsync(ct);
             }
         }
@@ -273,9 +273,9 @@ public sealed class GroupArrivalService(TodoSmartAlertsContext db, ILogger<Group
                 .Where(t => t.Id == taskId && !t.ArrivalNotified)
                 .ExecuteUpdateAsync(s => s
                     .SetProperty(t => t.ArrivalNotified, true)
-                    .SetProperty(t => t.ArrivalNotifiedAt, utcNow)
+                    .SetProperty(t => t.ArrivalNotifiedAt, nowPkt)
                     .SetProperty(t => t.GroupArrivalStatus, GroupArrival.AllArrived)
-                    .SetProperty(t => t.UpdatedAt, DateTime.Now), ct);
+                    .SetProperty(t => t.UpdatedAt, AppClock.Now), ct);
 
             if (claimed == 1)
             {
@@ -298,7 +298,7 @@ public sealed class GroupArrivalService(TodoSmartAlertsContext db, ILogger<Group
                         $"{arrivedMembers} have arrived at {destination}. " +
                         "All required members are here — you can now mark the task Done.",
                     IsRead = false,
-                    SentAt = DateTime.Now
+                    SentAt = AppClock.Now
                 });
 
                 await db.SaveChangesAsync(ct);
@@ -360,7 +360,7 @@ public sealed class GroupArrivalService(TodoSmartAlertsContext db, ILogger<Group
         task.ArrivalNotified = false;
         task.ArrivalNotifiedAt = null;
         task.GroupArrivalStatus = GroupArrival.Waiting;
-        task.UpdatedAt = DateTime.Now;
+        task.UpdatedAt = AppClock.Now;
 
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
@@ -574,7 +574,7 @@ public sealed class GroupArrivalService(TodoSmartAlertsContext db, ILogger<Group
         {
             var due = task.DueDate.Value.ToDateTime(task.DueTime.Value);
 
-            if (DateTime.Now > due.AddHours(24))
+            if (AppClock.Now > due.AddHours(24))
             {
                 return false;
             }
@@ -772,11 +772,11 @@ public sealed class GroupArrivalService(TodoSmartAlertsContext db, ILogger<Group
 //            return false;
 //        }
 
-//        var utcNow = DateTime.UtcNow;
+//        var nowPkt = AppClock.Now;
 
 //        return await db.GroupMembers
 //            .Where(m => m.GroupId == task.GroupId.Value && m.UserId == userId)
-//            .WhereLive(utcNow)
+//            .WhereLive(nowPkt)
 //            .AnyAsync(ct);
 //    }
 
@@ -838,12 +838,12 @@ public sealed class GroupArrivalService(TodoSmartAlertsContext db, ILogger<Group
 //        var accuracy = Math.Max(0, accuracyMeters ?? 0);
 //        bool inside = distance + accuracy <= task.GeofenceRadiusMeters;
 
-//        var utcNow = DateTime.UtcNow;
+//        var nowPkt = AppClock.Now;
 
 //        member.LastLatitude = (decimal)latitude;
 //        member.LastLongitude = (decimal)longitude;
 //        member.LastAccuracyMeters = accuracyMeters.HasValue ? (decimal)accuracyMeters.Value : null;
-//        member.LastLocationAt = utcNow;
+//        member.LastLocationAt = nowPkt;
 //        member.LastDistanceMeters = distance;
 
 //        // Keep the live arrival state current until the task is marked Done.
@@ -856,7 +856,7 @@ public sealed class GroupArrivalService(TodoSmartAlertsContext db, ILogger<Group
 //            {
 //                member.HasArrived = true;
 //                member.LeftLocation = false;
-//                member.ArrivedAt = utcNow;
+//                member.ArrivedAt = nowPkt;
 //            }
 //            else if (distance - accuracy > task.GeofenceRadiusMeters + 20 && member.HasArrived)
 //            {
@@ -887,7 +887,7 @@ public sealed class GroupArrivalService(TodoSmartAlertsContext db, ILogger<Group
 //            if (!string.Equals(task.GroupArrivalStatus, currentStatus, StringComparison.OrdinalIgnoreCase))
 //            {
 //                task.GroupArrivalStatus = currentStatus;
-//                task.UpdatedAt = DateTime.Now;
+//                task.UpdatedAt = AppClock.Now;
 //                await db.SaveChangesAsync(ct);
 //            }
 //        }
@@ -906,9 +906,9 @@ public sealed class GroupArrivalService(TodoSmartAlertsContext db, ILogger<Group
 //                .Where(t => t.Id == taskId && !t.ArrivalNotified)
 //                .ExecuteUpdateAsync(s => s
 //                    .SetProperty(t => t.ArrivalNotified, true)
-//                    .SetProperty(t => t.ArrivalNotifiedAt, utcNow)
+//                    .SetProperty(t => t.ArrivalNotifiedAt, nowPkt)
 //                    .SetProperty(t => t.GroupArrivalStatus, GroupArrival.AllArrived)
-//                    .SetProperty(t => t.UpdatedAt, DateTime.Now), ct);
+//                    .SetProperty(t => t.UpdatedAt, AppClock.Now), ct);
 
 //            if (claimed == 1)
 //            {
@@ -931,7 +931,7 @@ public sealed class GroupArrivalService(TodoSmartAlertsContext db, ILogger<Group
 //                        $"{arrivedMembers} have arrived at {destination}. " +
 //                        "All required members are here — you can now mark the task Done.",
 //                    IsRead = false,
-//                    SentAt = DateTime.Now
+//                    SentAt = AppClock.Now
 //                });
 
 //                await db.SaveChangesAsync(ct);
@@ -993,7 +993,7 @@ public sealed class GroupArrivalService(TodoSmartAlertsContext db, ILogger<Group
 //        task.ArrivalNotified = false;
 //        task.ArrivalNotifiedAt = null;
 //        task.GroupArrivalStatus = GroupArrival.Waiting;
-//        task.UpdatedAt = DateTime.Now;
+//        task.UpdatedAt = AppClock.Now;
 
 //        await db.SaveChangesAsync(ct);
 //        await transaction.CommitAsync(ct);
@@ -1206,7 +1206,7 @@ public sealed class GroupArrivalService(TodoSmartAlertsContext db, ILogger<Group
 //        {
 //            var due = task.DueDate.Value.ToDateTime(task.DueTime.Value);
 
-//            if (DateTime.Now > due.AddHours(24))
+//            if (AppClock.Now > due.AddHours(24))
 //            {
 //                return false;
 //            }

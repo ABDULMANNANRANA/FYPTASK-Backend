@@ -52,9 +52,9 @@ public sealed class AttendanceSessionFinalizer(
                 logger.LogInformation("Attendance: starting-soon sent for {Count} session(s).", notified);
             }
 
-            var utcNow = DateTime.UtcNow;
+            var nowPkt = AppClock.Now;
             var endedIds = await db.AttendanceSessions.AsNoTracking()
-                .Where(s => s.Status == AttendanceSessionStatuses.Scheduled && s.EndAtUtc <= utcNow)
+                .Where(s => s.Status == AttendanceSessionStatuses.Scheduled && s.EndAtUtc <= nowPkt)
                 .Select(s => s.Id)
                 .ToListAsync(stoppingToken);
 

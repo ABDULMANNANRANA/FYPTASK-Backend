@@ -132,14 +132,14 @@ public class GpsSimulationController : ControllerBase
         var gate = Gate(userId);
         if (gate != null) return gate;
 
-        var utcNow = TemporaryMembers.NowUtc();
+        var nowPkt = AppClock.Now;
 
         var members = await _context.GroupMembers.AsNoTracking()
             .Where(m => m.GroupId == groupId &&
                         m.UserId != null &&
                         m.User != null &&
                         m.User.IsActive == true)
-            .WhereLive(utcNow)
+            .WhereLive(nowPkt)
             .Select(m => new
             {
                 userId = m.UserId!.Value,
@@ -236,7 +236,7 @@ public class GpsSimulationController : ControllerBase
         row.Latitude = Math.Round((decimal)dto.Latitude, 6);
         row.Longitude = Math.Round((decimal)dto.Longitude, 6);
         row.Label = string.IsNullOrWhiteSpace(dto.Label) ? null : dto.Label.Trim();
-        row.UpdatedAt = DateTime.Now;
+        row.UpdatedAt = AppClock.Now;
 
         await _context.SaveChangesAsync();
 
@@ -340,15 +340,15 @@ public class GpsSimulationController : ControllerBase
         var step = double.IsFinite(dto.StepMeters) && dto.StepMeters > 0 ? Math.Min(dto.StepMeters, 50000) : 1000d;
 
         var maxAgeMinutes = _configuration.GetValue<double?>("TaskAssignment:LocationMaxAgeMinutes") ?? 5d;
-        var utcNow = TemporaryMembers.NowUtc();
-        var localNow = DateTime.Now;
+        var nowPkt = AppClock.Now;
+        var localNow = AppClock.Now;
 
         var members = await _context.GroupMembers.AsNoTracking()
             .Where(m => m.GroupId == dto.GroupId &&
                         m.UserId != null &&
                         m.User != null &&
                         m.User.IsActive == true)
-            .WhereLive(utcNow)
+            .WhereLive(nowPkt)
             .Select(m => new
             {
                 userId = m.UserId!.Value,
