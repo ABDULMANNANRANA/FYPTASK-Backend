@@ -340,7 +340,8 @@ BEGIN
 END
 GO
 
-/* ============================================================================
+/* ===
+=========================================================================
    SECTION 0 - EF migration history table
    ============================================================================ */
 IF OBJECT_ID(N'dbo.__EFMigrationsHistory', N'U') IS NULL
@@ -1992,3 +1993,153 @@ GO
 CREATE INDEX IX_Tasks_Priority
 ON Tasks (GroupId, Priority, DueDate);
 GO
+
+
+
+
+
+
+
+
+
+
+USE [TodoListSmartAlertsTask];
+GO
+
+IF COL_LENGTH('dbo.Tasks', 'Priority') IS NULL
+BEGIN
+    ALTER TABLE dbo.Tasks
+        ADD Priority NVARCHAR(20) NOT NULL
+            CONSTRAINT DF_Tasks_Priority DEFAULT (N'Medium');
+END
+GO
+
+IF NOT EXISTS (SELECT 1 FROM sys.check_constraints
+               WHERE name = 'CK_Tasks_Priority'
+                 AND parent_object_id = OBJECT_ID('dbo.Tasks'))
+BEGIN
+    ALTER TABLE dbo.Tasks
+        ADD CONSTRAINT CK_Tasks_Priority
+        CHECK (Priority IN (N'Low', N'Medium', N'High'));
+END
+GO
+
+IF NOT EXISTS (SELECT 1 FROM sys.indexes
+               WHERE name = 'IX_Tasks_Priority'
+                 AND object_id = OBJECT_ID('dbo.Tasks'))
+BEGIN
+    CREATE INDEX IX_Tasks_Priority ON dbo.Tasks (GroupId, Priority, DueDate);
+END
+GO
+
+
+
+
+
+
+
+
+
+/* ==========================================
+   TASK PRIORITY — BASIC SCRIPT
+   Database : TodoListSmartAlertsTask
+   SSMS -> New Query -> paste -> F5
+   ========================================== */
+
+USE [TodoListSmartAlertsTask];
+GO
+
+-- 1) COLUMN (purane tasks khud 'Medium' ban jayenge)
+IF COL_LENGTH('dbo.Tasks', 'Priority') IS NULL
+    ALTER TABLE dbo.Tasks
+    ADD Priority NVARCHAR(20) NOT NULL DEFAULT 'Medium';
+GO
+
+
+-- 2) CHECK (optional)
+IF NOT EXISTS (SELECT 1 FROM sys.check_constraints
+               WHERE name = 'CK_Tasks_Priority')
+    ALTER TABLE dbo.Tasks
+    ADD CONSTRAINT CK_Tasks_Priority
+    CHECK (Priority IN ('Low', 'Medium', 'High'));
+GO
+
+
+-- 3) INDEX (optional)
+IF NOT EXISTS (SELECT 1 FROM sys.indexes
+               WHERE name = 'IX_Tasks_Priority'
+                 AND object_id = OBJECT_ID('dbo.Tasks'))
+    CREATE INDEX IX_Tasks_Priority
+    ON dbo.Tasks (GroupId, Priority, DueDate);
+GO
+
+
+-- 4) CHECK RESULT
+SELECT TOP 10 Id, Title, Priority, Status
+FROM   dbo.Tasks
+ORDER BY Id DESC;
+GO
+
+
+
+ALTER TABLE dbo.Tasks ADD Priority NVARCHAR(20) NOT NULL DEFAULT 'Medium';
+GO
+
+SELECT TOP 10 Id, Title, Priority, Status FROM dbo.Tasks ORDER BY Id DESC;
+GO
+
+
+SELECT TOP 10 Id, Title, Priority, Status
+FROM dbo.Tasks
+ORDER BY Id DESC;
+GO
+
+SELECT name, is_nullable
+FROM sys.columns
+WHERE object_id = OBJECT_ID('dbo.Tasks') AND name = 'Priority';
+GO
+
+
+
+
+
+
+CREATE TABLE dbo.TaskDependencyLogs
+(
+    Id                 INT IDENTITY(1,1) PRIMARY KEY,
+    TaskId             INT           NOT NULL,
+    DependsOnTaskId    INT           NOT NULL,
+    PrerequisiteTitle  NVARCHAR(300) NOT NULL,
+    PrerequisiteStatus NVARCHAR(20)  NULL,
+    Action             VARCHAR(40)   NOT NULL,
+    Reason             NVARCHAR(400) NULL,
+    CreatedBy          INT           NULL,
+    CreatedAt          DATETIME      NOT NULL DEFAULT GETDATE()
+);
+GO
+
+SELECT TOP 5 * FROM dbo.TaskDependencyLogs;
+GO
+
+
+SELECT Id, Title, Priority, Status, DueDate, CreatedAt
+FROM Tasks
+WHERE GroupId IS NOT NULL
+ORDER BY CreatedAt DESC;
+
+
+
+USE TodoListSmartAlertsTask;
+GO
+--check the task priority of group task--
+SELECT Id, Title, Priority, Status, DueDate, CreatedAt
+FROM dbo.Tasks
+WHERE GroupId IS NOT NULL
+ORDER BY CreatedAt DESC;
+
+--check the task priority of group &personal task--
+
+SELECT Id, Title, Priority, Status, DueDate, CreatedAt, GroupId,
+       CASE WHEN GroupId IS NULL THEN 'Personal' ELSE 'Group' END AS TaskType
+FROM dbo.Tasks
+ORDER BY CreatedAt DESC;

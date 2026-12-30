@@ -1289,10 +1289,14 @@ namespace TODOLISTAPI.Controllers
                     });
                 }
 
+                // Creator-only delete: the task's creator may delete it;
+                // group members — including the assigned member — may not.
+                // (Previously the assigned member could also delete, which
+                // let a member remove someone else's task.)
                 var task = await _context.Tasks
                     .FirstOrDefaultAsync(t =>
                         t.Id == id &&
-                        (t.AssignedTo == userId.Value || t.CreatedBy == userId.Value));
+                        t.CreatedBy == userId.Value);
 
                 if (task == null)
                 {
@@ -3077,6 +3081,15 @@ namespace TODOLISTAPI.Controllers
                     t.isTimeBased,
                     t.dueDate,
                     t.dueTime,
+
+                    // -------- task priority (personal & group) --------
+                    // Carried through this projection so the dashboard
+                    // badge renders — the query above already selects
+                    // these; dropping them here was why group tasks
+                    // never showed a priority badge.
+                    t.priority,
+                    t.priorityWeight,
+
                     t.groupId,
                     t.createdBy,
                     t.createdByName,

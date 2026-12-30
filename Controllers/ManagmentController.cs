@@ -713,6 +713,112 @@ namespace TODOLISTAPI.Controllers
         }
 
         // ============================================================
+        // DELETE: api/Managment/group/{groupId}/members/{memberId}
+        //
+        // Removes a PERMANENT member from the group — the removal path
+        // the temporary endpoint above refers to. The permission rule
+        // and the open-task release are identical to temporary removal;
+        // temporary rows themselves still go through the endpoint above.
+        // ============================================================
+        [HttpDelete("group/{groupId}/members/{memberId:int}")]
+        public async Task<IActionResult> RemoveGroupMember(int groupId, int memberId)
+        {
+            try
+            {
+                if (!TryGetCurrentUserId(out int currentUserId))
+                {
+                    return Unauthorized(new
+                    {
+                        success = false,
+                        message = "Invalid or expired token."
+                    });
+                }
+
+                var group = await _context.GroupsUsers
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(g => g.Id == groupId);
+
+                if (group == null)
+                {
+                    return NotFound(new
+                    {
+                        success = false,
+                        message = "Group not found."
+                    });
+                }
+
+                var nowPkt = AppClock.Now;
+
+                bool canRemove = group.CreatedBy == currentUserId ||
+                    await _context.GroupMembers
+                        .Where(x => x.GroupId == groupId && x.UserId == currentUserId)
+                        .WhereLive(nowPkt)
+                        .AnyAsync();
+
+                if (!canRemove)
+                {
+                    return Forbid();
+                }
+
+                var member = await _context.GroupMembers
+                    .FirstOrDefaultAsync(m => m.Id == memberId && m.GroupId == groupId);
+
+                if (member == null)
+                {
+                    return NotFound(new
+                    {
+                        success = false,
+                        message = "Group member not found."
+                    });
+                }
+
+                if (member.IsTemporary)
+                {
+                    return BadRequest(new
+                    {
+                        success = false,
+                        message = "This is a temporary member; remove it with the temporary-member option."
+                    });
+                }
+
+                // Release any open group task the departing member still
+                // holds so the work returns to the pool (same as above).
+                if (member.UserId is int departingUserId)
+                {
+                    await _context.Tasks
+                        .Where(t => t.GroupId == groupId &&
+                                    t.AssignedTo == departingUserId &&
+                                    t.Status != "Done")
+                        .ExecuteUpdateAsync(s => s
+                            .SetProperty(t => t.AssignedTo, (int?)null)
+                            .SetProperty(t => t.UpdatedAt, AppClock.Now));
+                }
+
+                _context.GroupMembers.Remove(member);
+
+                await _context.SaveChangesAsync();
+
+                return Ok(new
+                {
+                    success = true,
+                    message = "Member removed from group.",
+                    data = new { id = memberId, groupId }
+                });
+            }
+            catch (Exception ex)
+            {
+                Logger.LogError(ex, "RemoveGroupMember failed for {GroupId}/{MemberId}",
+                    groupId, memberId);
+
+                return StatusCode(500, new
+                {
+                    success = false,
+                    message = "The request could not be completed. Please try again."
+                });
+            }
+        }
+
+        // ============================================================
         // PUT: api/Managment/group/{groupId}/members/{memberId}
         //
         // FIXED AUTHORISATION. Previously:
