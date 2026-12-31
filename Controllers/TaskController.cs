@@ -2113,6 +2113,44 @@ namespace TODOLISTAPI.Controllers
                     })
                     .ToListAsync();
 
+                // Ignored tasks (explicit Ignore button — personal/forwarded
+                // tasks only) were never surfaced anywhere in the app's
+                // history views before. Same shape/query pattern as
+                // done/expired above, purely additive.
+                var ignoredTasks = await baseQuery
+                    .Where(t =>
+                        t.Status == "Ignored")
+                    .OrderByDescending(t => t.UpdatedAt)
+                    .Select(t => new
+                    {
+                        id = t.Id,
+                        title = t.Title,
+                        description = t.Description,
+                        dueDate = t.DueDate,
+                        dueTime = t.DueTime,
+                        isTimeBased = t.IsTimeBased,
+                        status = t.Status,
+                        isIgnored = true,
+                        ignoredAt = t.UpdatedAt,
+                        groupId = t.GroupId,
+
+                        priority = t.Priority,
+
+                        isLocationBased =
+                            t.Latitude != null &&
+                            t.Longitude != null,
+
+                        latitude = t.Latitude,
+                        longitude = t.Longitude,
+                        geofenceRadiusMeters = t.GeofenceRadiusMeters,
+                        geofenceEnabled = t.GeofenceEnabled,
+
+                        recurrenceSeriesId = t.RecurrenceSeriesId,
+                        occurrenceDate = t.OccurrenceDate,
+                        isRecurring = t.RecurrenceSeriesId != null
+                    })
+                    .ToListAsync();
+
                 return Ok(new
                 {
                     success = true,
@@ -2123,6 +2161,7 @@ namespace TODOLISTAPI.Controllers
                         pending = Array.Empty<object>(),
                         done = doneTasks,
                         expired = expiredTasks,
+                        ignored = ignoredTasks,
                         upcoming = Array.Empty<object>()
                     },
 
@@ -2131,6 +2170,7 @@ namespace TODOLISTAPI.Controllers
                         pending = 0,
                         done = doneTasks.Count,
                         expired = expiredTasks.Count,
+                        ignored = ignoredTasks.Count,
                         upcoming = 0
                     }
                 });
@@ -2141,6 +2181,105 @@ namespace TODOLISTAPI.Controllers
                 {
                     success = false,
                     message = "Failed to fetch task history.",
+                    error = "An internal server error occurred."
+                });
+            }
+        }
+
+        // ============================================================
+        // GET api/Task/overview
+        // ------------------------------------------------------------
+        // Every real task this user is involved with, in any way, status-
+        // counted — personal tasks they created, tasks directly assigned
+        // to them, AND every task in a group they belong to/created
+        // (whole-group "pick" tasks, arrival tasks, etc.). Unlike the
+        // Reliability feature (TaskReliabilityController), this does NOT
+        // filter by who assigned it — it is a plain activity summary, the
+        // same "everything I can see" visibility rule GetTaskHistory
+        // already uses for its base query, just without the time/location
+        // split and without the "someone else assigned it" restriction.
+        // ============================================================
+        [HttpGet("overview")]
+        public async Task<IActionResult> GetTaskOverview()
+        {
+            try
+            {
+                var userId = GetCurrentUserId();
+
+                if (userId == null)
+                {
+                    return Unauthorized(new
+                    {
+                        success = false,
+                        message = "User is not authenticated."
+                    });
+                }
+
+                var memberGroupIds = _context.GroupMembers
+                    .Where(gm => gm.UserId == userId.Value)
+                    .Select(gm => (int?)gm.GroupId);
+
+                var createdGroupIds = _context.GroupsUsers
+                    .Where(g => g.CreatedBy == userId.Value)
+                    .Select(g => (int?)g.Id);
+
+                var visibleStatuses = await _context.Tasks
+                    .AsNoTracking()
+                    .Where(t =>
+                        t.CreatedBy == userId.Value ||
+                        t.AssignedTo == userId.Value ||
+                        (
+                            t.GroupId != null &&
+                            (memberGroupIds.Contains(t.GroupId) ||
+                             createdGroupIds.Contains(t.GroupId))
+                        ))
+                    .Select(t => t.Status)
+                    .ToListAsync();
+
+                int done = 0, expired = 0, ignored = 0, pending = 0, cancelled = 0, other = 0;
+
+                foreach (var raw in visibleStatuses)
+                {
+                    var status = (raw ?? "").Trim();
+
+                    if (string.Equals(status, "Done", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(status, "Completed", StringComparison.OrdinalIgnoreCase))
+                        done++;
+                    else if (string.Equals(status, "Expired", StringComparison.OrdinalIgnoreCase))
+                        expired++;
+                    else if (string.Equals(status, "Ignored", StringComparison.OrdinalIgnoreCase))
+                        ignored++;
+                    else if (string.Equals(status, "Cancelled", StringComparison.OrdinalIgnoreCase))
+                        cancelled++;
+                    else if (string.Equals(status, "Pending", StringComparison.OrdinalIgnoreCase) ||
+                             string.Equals(status, "Snoozed", StringComparison.OrdinalIgnoreCase))
+                        pending++;
+                    else
+                        other++;
+                }
+
+                return Ok(new
+                {
+                    success = true,
+                    message = "Task overview computed.",
+                    data = new
+                    {
+                        totalTasks = visibleStatuses.Count,
+                        done,
+                        expired,
+                        ignored,
+                        pending,
+                        cancelled,
+                        other
+                    }
+                });
+            }
+            catch (Exception)
+            {
+                return StatusCode(500, new
+                {
+                    success = false,
+                    message = "Failed to fetch task overview.",
                     error = "An internal server error occurred."
                 });
             }
@@ -2203,6 +2342,15 @@ namespace TODOLISTAPI.Controllers
                     return Unauthorized();
 
                 task.AssignedTo = userId;
+
+                // VIP auto-priority: if the creator has this picker marked as
+                // one of their own VIP persons, the task becomes High priority
+                // now that they're the one responsible for it (same rule as
+                // CreateTask/ForwardTask — see Services/VipPersonMatcher.cs).
+                if (await VipPersonMatcher.IsVipAsync(_context, task.CreatedBy, userId))
+                {
+                    task.Priority = TaskPriorityOptions.High;
+                }
 
                 var userName = $"{user.FirstName} {user.LastName}".Trim();
 

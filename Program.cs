@@ -45,6 +45,11 @@ builder.Services.AddScoped<TaskDependencyService>();
 // even when every phone is offline (spec §6).
 builder.Services.AddScoped<TaskAssignmentService>();
 
+// Task Responsibility & Reliability Analysis — rule-based (no AI/ML),
+// read-only historical scoring shown to a creator before they assign
+// or forward a task to someone. See Services/TaskReliabilityService.cs.
+builder.Services.AddScoped<TaskReliabilityService>();
+
 // Task Attachments: file storage (validation + disk) and the single
 // place that decides who may upload / view / download / delete.
 builder.Services.AddScoped<TaskAttachmentStorage>();

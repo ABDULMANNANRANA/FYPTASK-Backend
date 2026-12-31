@@ -2143,3 +2143,46 @@ SELECT Id, Title, Priority, Status, DueDate, CreatedAt, GroupId,
        CASE WHEN GroupId IS NULL THEN 'Personal' ELSE 'Group' END AS TaskType
 FROM dbo.Tasks
 ORDER BY CreatedAt DESC;
+select *from ContactRequests
+select * from PersonalContacts where UserId =1;
+
+
+
+
+
+
+
+SELECT Id, GroupId, Name, Phone, Role, IsTemporary, AddedAt
+FROM dbo.GroupMembers
+WHERE UserId IS NULL
+ORDER BY AddedAt DESC;
+
+
+
+UPDATE dbo.GroupMembers
+SET IsTemporary = 0,
+    Role = 'Member',
+    ExpiresAtUtc = NULL
+WHERE Id = 63;
+
+
+SELECT Id, Name, Phone, Role, IsTemporary, ExpiresAtUtc
+FROM dbo.GroupMembers
+WHERE Id = 63;
+
+
+SELECT DATEADD(HOUR, 5, SYSUTCDATETIME()) AS PakistanTime;
+
+SELECT Id, FirstName, LastName, Email, PhoneNumber
+FROM dbo.Users
+WHERE PhoneNumber = '03331111111';
+
+
+UPDATE dbo.GroupMembers
+SET UserId = 21
+WHERE Id = 63;
+
+
+SELECT Id, Name, Phone, UserId, Role, IsTemporary, ExpiresAtUtc
+FROM dbo.GroupMembers
+WHERE Id = 63;

@@ -1721,6 +1721,60 @@ namespace TODOLISTAPI.Migrations
                     b.ToTable("UserSettings");
                 });
 
+            modelBuilder.Entity("TODOLISTAPI.Models.VipPerson", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetime")
+                        .HasDefaultValueSql("(DATEADD(HOUR, 5, GETUTCDATE()))");
+
+                    b.Property<string>("CustomRelationship")
+                        .HasMaxLength(150)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(150)");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<string>("PersonName")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(150)");
+
+                    b.Property<string>("PhoneNumber")
+                        .HasMaxLength(20)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(20)");
+
+                    b.Property<string>("Relationship")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(150)");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("UserId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id")
+                        .HasName("PK_VipPersons");
+
+                    b.HasIndex("UserId")
+                        .HasDatabaseName("IX_VipPersons_UserId");
+
+                    b.ToTable("VipPersons", (string)null);
+                });
+
             modelBuilder.Entity("TODOLISTAPI.Models.AttendanceRecord", b =>
                 {
                     b.HasOne("TODOLISTAPI.Models.AttendanceSession", "Session")
@@ -2272,6 +2326,18 @@ namespace TODOLISTAPI.Migrations
                     b.Navigation("User");
                 });
 
+            modelBuilder.Entity("TODOLISTAPI.Models.VipPerson", b =>
+                {
+                    b.HasOne("TODOLISTAPI.Models.User", "User")
+                        .WithMany("VipPersons")
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("FK_VipPersons_User");
+
+                    b.Navigation("User");
+                });
+
             modelBuilder.Entity("TODOLISTAPI.Models.AttendanceSession", b =>
                 {
                     b.Navigation("Notifications");
@@ -2369,6 +2435,8 @@ namespace TODOLISTAPI.Migrations
                     b.Navigation("UserLocation");
 
                     b.Navigation("UserSetting");
+
+                    b.Navigation("VipPersons");
                 });
 #pragma warning restore 612, 618
         }

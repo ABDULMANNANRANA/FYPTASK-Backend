@@ -1618,6 +1618,23 @@ namespace TODOLISTAPI.Controllers
                     });
                 }
 
+                // -------------------- VIP auto-priority --------------------
+                // A task involving someone who matches one of the creator's
+                // own VIP Persons is always treated as High priority — whether
+                // that person is the direct assignee, a required member of a
+                // group-arrival task, or explicitly @mentioned on a plain group
+                // task (the only way a specific person is named on a task that
+                // has no single assignee). See Services/VipPersonMatcher.cs.
+                // Every task with no VIP match keeps whatever priority was
+                // requested above, unchanged.
+                var vipUserIds = await VipPersonMatcher.GetVipUserIdsAsync(_context, loggedInUserId, HttpContext.RequestAborted);
+                if ((assignedTo.HasValue && vipUserIds.Contains(assignedTo.Value)) ||
+                    (model.IsGroupArrival && requiredIds.Any(vipUserIds.Contains)) ||
+                    mentionIds.Any(vipUserIds.Contains))
+                {
+                    taskPriority = TaskPriorityOptions.High;
+                }
+
                 // -------------------- task visibility --------------------
                 // Custom Task Privacy & Visibility Management. Absent/null
                 // keeps the historical default ("Selected" + empty
@@ -2823,6 +2840,11 @@ namespace TODOLISTAPI.Controllers
                     int forwardedCount = 0;
                     var forwardedAt = AppClock.Now;
 
+                    // VIP auto-priority (see Services/VipPersonMatcher.cs):
+                    // a forwarded copy going to someone who matches one of the
+                    // forwarder's own VIP persons is always High priority.
+                    var vipUserIds = await VipPersonMatcher.GetVipUserIdsAsync(_context, currentUserId, HttpContext.RequestAborted);
+
                     foreach (int userId in requested)
                     {
                         bool userActive = await _context.Users
@@ -2852,6 +2874,7 @@ namespace TODOLISTAPI.Controllers
                             CreatedBy = userId,
                             AssignedTo = userId,
                             Status = "Pending",
+                            Priority = vipUserIds.Contains(userId) ? TaskPriorityOptions.High : TaskPriorityOptions.Medium,
                             CreatedAt = forwardedAt,
                             UpdatedAt = forwardedAt,
                             Latitude = task.Latitude,

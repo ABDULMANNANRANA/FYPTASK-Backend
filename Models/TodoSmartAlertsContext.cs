@@ -28,6 +28,10 @@ public partial class TodoSmartAlertsContext : DbContext
 
     public virtual DbSet<PersonalContact> PersonalContacts { get; set; }
 
+    // VIP Persons Management — a user's own private saved-people list.
+    // See Models/VipPerson.cs and Controllers/VipPersonController.cs.
+    public virtual DbSet<VipPerson> VipPersons { get; set; }
+
     public virtual DbSet<SnoozeLog> SnoozeLogs { get; set; }
 
     public virtual DbSet<Task> Tasks { get; set; }
@@ -659,6 +663,46 @@ public partial class TodoSmartAlertsContext : DbContext
                 .HasForeignKey(d => d.UserId)
                 .OnDelete(DeleteBehavior.Cascade)
                 .HasConstraintName("FK_PersonalContacts_User");
+        });
+
+        modelBuilder.Entity<VipPerson>(entity =>
+        {
+            entity.HasKey(e => e.Id)
+                .HasName("PK_VipPersons");
+
+            entity.ToTable("VipPersons");
+
+            entity.HasIndex(e => e.UserId)
+                .HasDatabaseName("IX_VipPersons_UserId");
+
+            entity.Property(e => e.PersonName)
+                .HasMaxLength(150)
+                .IsUnicode(false);
+
+            entity.Property(e => e.Relationship)
+                .HasMaxLength(150)
+                .IsUnicode(false);
+
+            entity.Property(e => e.CustomRelationship)
+                .HasMaxLength(150)
+                .IsUnicode(false);
+
+            entity.Property(e => e.PhoneNumber)
+                .HasMaxLength(20)
+                .IsUnicode(false);
+
+            entity.Property(e => e.Notes)
+                .HasMaxLength(1000);
+
+            entity.Property(e => e.CreatedAt)
+                .HasDefaultValueSql("(DATEADD(HOUR, 5, GETUTCDATE()))")
+                .HasColumnType("datetime");
+
+            entity.HasOne(d => d.User)
+                .WithMany(p => p.VipPersons)
+                .HasForeignKey(d => d.UserId)
+                .OnDelete(DeleteBehavior.Cascade)
+                .HasConstraintName("FK_VipPersons_User");
         });
 
         modelBuilder.Entity<UserLocation>(entity =>

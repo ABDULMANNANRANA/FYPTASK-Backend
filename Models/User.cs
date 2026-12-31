@@ -41,6 +41,10 @@ public partial class User
 
     public virtual ICollection<PersonalContact> PersonalContacts { get; set; } = new List<PersonalContact>();
 
+    // VIP Persons — a user's own private saved-people list (see
+    // Models/VipPerson.cs). Independent of PersonalContacts/groups.
+    public virtual ICollection<VipPerson> VipPersons { get; set; } = new List<VipPerson>();
+
     public virtual ICollection<SnoozeLog> SnoozeLogs { get; set; } = new List<SnoozeLog>();
 
     public virtual ICollection<Task> TaskAssignedToNavigations { get; set; } = new List<Task>();
