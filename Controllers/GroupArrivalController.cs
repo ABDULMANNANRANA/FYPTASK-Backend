@@ -102,6 +102,16 @@ namespace TODOLISTAPI.Controllers
                 return BadRequest(new { success = false, message = "AccuracyMeters is out of range." });
             }
 
+            if (model.AltitudeMeters is < -500 or > 9_000)
+            {
+                return BadRequest(new { success = false, message = "AltitudeMeters is out of range." });
+            }
+
+            if (model.AltitudeAccuracyMeters is < 0 or > 10_000)
+            {
+                return BadRequest(new { success = false, message = "AltitudeAccuracyMeters is out of range." });
+            }
+
             var task = await arrival.FindArrivalTaskAsync(taskId, cancellationToken);
 
             if (task == null)
@@ -143,6 +153,8 @@ namespace TODOLISTAPI.Controllers
                 taskId, userId,
                 model.Latitude, model.Longitude,
                 model.AccuracyMeters,
+                model.AltitudeMeters,
+                model.AltitudeAccuracyMeters,
                 cancellationToken);
 
             // Null also covers "no longer a required member" and "task has no
@@ -172,7 +184,21 @@ namespace TODOLISTAPI.Controllers
                     requiredCount = result.RequiredCount,
                     allArrived = result.AllArrived,
                     notificationSent = result.NotificationSent,
-                    groupArrivalStatus = result.GroupArrivalStatus
+                    groupArrivalStatus = result.GroupArrivalStatus,
+
+                    hasBuildingStage = result.HasBuildingStage,
+                    hasReachedBuilding = result.HasReachedBuilding,
+                    distanceToBuildingMeters = result.DistanceToBuildingMeters,
+
+                    hasDestinationStage = result.HasDestinationStage,
+                    hasReachedDestination = result.HasReachedDestination,
+                    distanceToDestinationMeters = result.DistanceToDestinationMeters,
+                    destinationArrivedCount = result.DestinationArrivedCount,
+                    allReachedDestination = result.AllReachedDestination,
+                    destinationNotificationSent = result.DestinationNotificationSent,
+
+                    floorKnown = result.FloorKnown,
+                    floorEstimate = result.FloorEstimate
                 }
             });
         }
@@ -470,6 +496,11 @@ namespace TODOLISTAPI.Controllers
                 return Conflict(new { success = false, message = "This demo cycle is complete. Ask the task creator to reset it." });
 
             var now = AppClock.Now;
+
+            // Stage 1 (monitoring radius) ONLY — ticking stops here. The
+            // destination stage is a separate, explicit member action (see
+            // ReachDemoDestination below), not something this auto-tick
+            // drifts into on its own.
             if (!member.HasArrived)
             {
                 var latitude = (double)member.Latitude + (((double)task.Latitude.Value - (double)member.Latitude) * 0.55);
@@ -533,6 +564,129 @@ namespace TODOLISTAPI.Controllers
             return Ok(new { success = true, data = new { demoMode = true, memberArrived = member.HasArrived, arrivedCount, requiredCount, allArrived, notificationSent = notified } });
         }
 
+        // ============================================================
+        // POST: api/GroupArrival/{taskId}/demo-trip/reach-destination
+        //
+        // The member's own explicit, one-tap confirmation of the
+        // destination stage — the demo's equivalent of the real "I'VE
+        // REACHED" check-in, reusing the exact same shared business-rule
+        // evaluation (EvaluateStages) the real-GPS path uses. Deliberately
+        // separate from AdvanceDemoTrip's auto-ticking: the monitoring
+        // radius is reached by watching the simulated trip run; the exact
+        // destination is reached by the member explicitly saying so, once.
+        // ============================================================
+        [HttpPost("{taskId}/demo-trip/reach-destination")]
+        public async Task<IActionResult> ReachDemoDestination(int taskId, CancellationToken ct)
+        {
+            if (!TryGetCurrentUserId(out var userId)) return NotAuthenticated();
+            var task = await db.Tasks.AsNoTracking().FirstOrDefaultAsync(t => t.Id == taskId && t.IsGroupArrival, ct);
+            if (task == null) return ArrivalTaskNotFound();
+            if (!GroupArrivalService.IsTrackingActive(task))
+                return Conflict(new { success = false, message = "This arrival task has ended." });
+            if (task.DestinationLatitude == null || task.DestinationLongitude == null)
+                return BadRequest(new { success = false, message = "No destination configured for this task." });
+            if (!await db.TaskRequiredMembers.AnyAsync(m => m.TaskId == taskId && m.UserId == userId, ct)) return Forbid();
+
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
+            var run = await db.TaskDemoTrips.FirstOrDefaultAsync(d => d.TaskId == taskId, ct);
+            var member = await db.TaskDemoTripMembers.FirstOrDefaultAsync(m => m.TaskId == taskId && m.UserId == userId, ct);
+            if (run == null || member == null)
+                return Conflict(new { success = false, message = "Start your demo trip first." });
+            if (!member.HasArrived)
+                return Conflict(new { success = false, message = "Reach the monitoring radius first — tap Demo Trip above." });
+
+            var now = AppClock.Now;
+
+            if (!member.HasReachedDestination)
+            {
+                double latitude = (double)task.DestinationLatitude.Value;
+                double longitude = (double)task.DestinationLongitude.Value;
+
+                member.Latitude = (decimal)latitude;
+                member.Longitude = (decimal)longitude;
+                if (task.Latitude.HasValue && task.Longitude.HasValue)
+                {
+                    member.DistanceMeters = GroupArrivalService.HaversineMeters(latitude, longitude, (double)task.Latitude.Value, (double)task.Longitude.Value);
+                }
+                member.UpdatedAt = now;
+
+                // One explicit tap IS the member's deliberate confirmation —
+                // feed EvaluateStages a consecutive count already one short
+                // of the threshold so this single call tips it over, via the
+                // exact same shared business rule the real-GPS path uses.
+                var stageEvaluation = GroupArrivalService.EvaluateStages(
+                    task, latitude, longitude, accuracyMeters: 0, altitudeMeters: null, altitudeAccuracyMeters: null,
+                    member.HasReachedBuilding, member.HasReachedDestination,
+                    Math.Max(member.DestinationConsecutiveInsideCount, GroupArrival.DestinationConsecutiveReadingsRequired - 1));
+
+                member.HasReachedBuilding = stageEvaluation.HasReachedBuilding;
+                if (stageEvaluation.BuildingJustReached)
+                {
+                    member.BuildingReachedAt = now;
+                }
+                member.HasReachedDestination = stageEvaluation.HasReachedDestination;
+                if (stageEvaluation.DestinationJustReached)
+                {
+                    member.DestinationArrivedAt = now;
+                }
+                member.DestinationConsecutiveInsideCount = stageEvaluation.DestinationConsecutiveInsideCount;
+
+                await db.SaveChangesAsync(ct);
+            }
+
+            var requiredCount = await db.TaskRequiredMembers.CountAsync(m => m.TaskId == taskId, ct);
+            var destinationArrivedCount = await db.TaskRequiredMembers.CountAsync(
+                required => required.TaskId == taskId && db.TaskDemoTripMembers.Any(simulated =>
+                    simulated.TaskId == taskId && simulated.UserId == required.UserId && simulated.HasReachedDestination), ct);
+            var allReachedDestination = requiredCount > 0 && destinationArrivedCount == requiredCount;
+            var destinationNotified = false;
+
+            if (allReachedDestination)
+            {
+                var destinationClaimed = await db.TaskDemoTrips.Where(d => d.TaskId == taskId && !d.DestinationArrivalNotified)
+                    .ExecuteUpdateAsync(s => s.SetProperty(d => d.DestinationArrivalNotified, true), ct);
+                if (destinationClaimed == 1)
+                {
+                    var reachedMemberNames = await db.TaskRequiredMembers.AsNoTracking()
+                        .Where(required => required.TaskId == taskId &&
+                            db.TaskDemoTripMembers.Any(simulated =>
+                                simulated.TaskId == taskId &&
+                                simulated.UserId == required.UserId &&
+                                simulated.HasReachedDestination))
+                        .Select(required => (required.User.FirstName + " " + required.User.LastName).Trim())
+                        .ToListAsync(ct);
+                    var reachedMembers = string.Join(", ", reachedMemberNames);
+                    db.Notifications.Add(new Notification
+                    {
+                        TaskId = taskId,
+                        UserId = task.CreatedBy,
+                        Type = "DemoGroupDestinationArrived",
+                        Message = $"DEMO: {reachedMembers} have reached the exact destination at {task.DestinationName ?? task.Title}.",
+                        IsRead = false,
+                        SentAt = AppClock.Now
+                    });
+                    await db.SaveChangesAsync(ct);
+                    destinationNotified = true;
+                }
+            }
+
+            await tx.CommitAsync(ct);
+            return Ok(new
+            {
+                success = true,
+                data = new
+                {
+                    demoMode = true,
+                    memberHasReachedBuilding = member.HasReachedBuilding,
+                    memberHasReachedDestination = member.HasReachedDestination,
+                    destinationArrivedCount,
+                    requiredCount,
+                    allReachedDestination,
+                    destinationNotificationSent = destinationNotified
+                }
+            });
+        }
+
         [HttpPost("{taskId}/demo-trip/stop")]
         public async Task<IActionResult> StopDemoTrip(int taskId, CancellationToken ct)
         {
@@ -571,6 +725,7 @@ namespace TODOLISTAPI.Controllers
             {
                 run.IsRunning = false;
                 run.ArrivalNotified = false;
+                run.DestinationArrivalNotified = false;
                 run.StartedAt = AppClock.Now;
                 run.CompletedAt = null;
                 await db.SaveChangesAsync(ct);
@@ -607,5 +762,15 @@ namespace TODOLISTAPI.Controllers
 
         /// <summary>Horizontal accuracy in metres, as reported by the OS.</summary>
         public double? AccuracyMeters { get; set; }
+
+        /// <summary>
+        /// Altitude in metres, if the device/library provided one. Optional —
+        /// an older client (or a device with no altitude fix) sends neither
+        /// this nor AltitudeAccuracyMeters, and floor estimation simply
+        /// degrades to "Floor Unknown" server-side.
+        /// </summary>
+        public double? AltitudeMeters { get; set; }
+
+        public double? AltitudeAccuracyMeters { get; set; }
     }
 }

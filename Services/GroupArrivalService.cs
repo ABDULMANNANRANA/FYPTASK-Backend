@@ -44,7 +44,55 @@ public static class GroupArrival
 
     public const int MinRadiusMeters = 10;
     public const int MaxRadiusMeters = 100_000;
+
+    // ------------------------------------------------------------
+    // BUILDING / FLOOR / DESTINATION STAGES
+    // ------------------------------------------------------------
+    /// <summary>Notification.Type written for the second, stricter alert.</summary>
+    public const string DestinationNotificationType = "GroupDestinationArrived";
+
+    public const int DefaultBuildingRadiusMeters = 50;
+    public const int DefaultDestinationRadiusMeters = 25;
+
+    public const int MinStageRadiusMeters = 5;
+    public const int MaxStageRadiusMeters = 1_000;
+
+    /// <summary>
+    /// Consecutive "inside the destination fence" readings required before
+    /// HasReachedDestination latches — the false-positive guard the
+    /// monitoring radius deliberately does not have (that one is, and stays,
+    /// a single reading).
+    /// </summary>
+    public const int DestinationConsecutiveReadingsRequired = 3;
+
+    /// <summary>Assumed floor-to-floor height, for the best-effort floor estimate.</summary>
+    public const double MetersPerFloor = 3.0;
+
+    /// <summary>
+    /// An altitude reading whose accuracy is worse than this is not trusted
+    /// for floor estimation — the estimate simply stays "Floor Unknown".
+    /// </summary>
+    public const double MaxTrustedAltitudeAccuracyMeters = 15.0;
 }
+
+/// <summary>
+/// Pure result of evaluating one GPS reading against a task's building and
+/// destination geofences. Carries no side effects — the caller (real-GPS
+/// path or demo-trip path) applies the result to whichever row (
+/// TaskRequiredMember or TaskDemoTripMember) it owns. This is what lets both
+/// paths share the exact same business rules.
+/// </summary>
+public sealed record StageEvaluation(
+    bool HasReachedBuilding,
+    bool BuildingJustReached,
+    double? DistanceToBuildingMeters,
+    decimal? BuildingAltitudeToLatch,
+    bool HasReachedDestination,
+    bool DestinationJustReached,
+    int DestinationConsecutiveInsideCount,
+    double? DistanceToDestinationMeters,
+    bool FloorKnown,
+    int? FloorEstimate);
 
 /// <summary>
 /// Result of a location update, so the endpoint can return the same
@@ -57,7 +105,18 @@ public sealed record ArrivalUpdateResult(
     int RequiredCount,
     bool AllArrived,
     bool NotificationSent,
-    string GroupArrivalStatus);
+    string GroupArrivalStatus,
+    bool HasBuildingStage,
+    bool HasReachedBuilding,
+    double? DistanceToBuildingMeters,
+    bool HasDestinationStage,
+    bool HasReachedDestination,
+    double? DistanceToDestinationMeters,
+    int DestinationArrivedCount,
+    bool AllReachedDestination,
+    bool DestinationNotificationSent,
+    bool FloorKnown,
+    int? FloorEstimate);
 
 public sealed class GroupArrivalService(TodoSmartAlertsContext db, ILogger<GroupArrivalService> logger)
 {
@@ -91,6 +150,125 @@ public sealed class GroupArrivalService(TodoSmartAlertsContext db, ILogger<Group
         double c = 2 * Math.Atan2(Math.Sqrt(a), Math.Sqrt(1 - a));
 
         return EarthRadiusMeters * c;
+    }
+
+    // ------------------------------------------------------------
+    // STAGE EVALUATION (shared by real GPS and the demo-trip simulation)
+    // ------------------------------------------------------------
+    /// <summary>
+    /// Evaluates ONE reading against the task's building and destination
+    /// geofences. Pure — mutates nothing. The monitoring radius (stage 1)
+    /// is NOT evaluated here; its existing code in RecordLocationAsync is
+    /// untouched and stays exactly as it was before this feature.
+    ///
+    /// Building (stage 2) is sticky and single-reading, like the monitoring
+    /// radius: once inside, it never flips back, and there is no
+    /// notification tied to it (status only).
+    ///
+    /// Destination (stage 4) is sticky too, but gated behind
+    /// GroupArrival.DestinationConsecutiveReadingsRequired consecutive
+    /// "inside" readings — the false-positive guard the brief asked for.
+    ///
+    /// Floor (stage 3) is best-effort and never gates anything: it is
+    /// reported only when an altitude reading, an altitude-accuracy
+    /// reading within MaxTrustedAltitudeAccuracyMeters, and a building
+    /// altitude reference (already latched, or latchable from this very
+    /// reading) are all present. Otherwise FloorKnown is false — "Floor
+    /// Unknown" — never a guess and never a block.
+    /// </summary>
+    public static StageEvaluation EvaluateStages(
+        Models.Task task,
+        double latitude,
+        double longitude,
+        double? accuracyMeters,
+        double? altitudeMeters,
+        double? altitudeAccuracyMeters,
+        bool currentHasReachedBuilding,
+        bool currentHasReachedDestination,
+        int currentDestinationConsecutiveInsideCount)
+    {
+        var accuracy = Math.Max(0, accuracyMeters ?? 0);
+
+        // ---- Stage 2: building (status only, sticky, single reading) ----
+        bool hasReachedBuilding = currentHasReachedBuilding;
+        bool buildingJustReached = false;
+        double? distanceToBuilding = null;
+
+        if (task.BuildingLatitude.HasValue && task.BuildingLongitude.HasValue)
+        {
+            distanceToBuilding = HaversineMeters(
+                latitude, longitude,
+                (double)task.BuildingLatitude.Value, (double)task.BuildingLongitude.Value);
+
+            if (!hasReachedBuilding && distanceToBuilding.Value + accuracy <= task.BuildingGeofenceRadiusMeters)
+            {
+                hasReachedBuilding = true;
+                buildingJustReached = true;
+            }
+        }
+
+        // ---- Stage 4: destination (sticky, consecutive-reading gated) ----
+        bool hasReachedDestination = currentHasReachedDestination;
+        bool destinationJustReached = false;
+        int consecutiveInside = currentDestinationConsecutiveInsideCount;
+        double? distanceToDestination = null;
+
+        if (task.DestinationLatitude.HasValue && task.DestinationLongitude.HasValue)
+        {
+            distanceToDestination = HaversineMeters(
+                latitude, longitude,
+                (double)task.DestinationLatitude.Value, (double)task.DestinationLongitude.Value);
+
+            if (!hasReachedDestination)
+            {
+                bool insideNow = distanceToDestination.Value + accuracy <= task.DestinationGeofenceRadiusMeters;
+                consecutiveInside = insideNow ? consecutiveInside + 1 : 0;
+
+                if (consecutiveInside >= GroupArrival.DestinationConsecutiveReadingsRequired)
+                {
+                    hasReachedDestination = true;
+                    destinationJustReached = true;
+                }
+            }
+            else
+            {
+                consecutiveInside = GroupArrival.DestinationConsecutiveReadingsRequired;
+            }
+        }
+
+        // ---- Stage 3: floor estimate (best-effort, never gates anything) ----
+        bool trustedAltitude = altitudeMeters.HasValue && altitudeAccuracyMeters.HasValue &&
+                                altitudeAccuracyMeters.Value <= GroupArrival.MaxTrustedAltitudeAccuracyMeters;
+
+        decimal? buildingAltitudeToLatch = null;
+        if (hasReachedBuilding && !task.BuildingAltitudeMeters.HasValue && trustedAltitude)
+        {
+            buildingAltitudeToLatch = (decimal)altitudeMeters!.Value;
+        }
+
+        double? referenceAltitude = task.BuildingAltitudeMeters.HasValue
+            ? (double)task.BuildingAltitudeMeters.Value
+            : buildingAltitudeToLatch.HasValue ? (double)buildingAltitudeToLatch.Value : (double?)null;
+
+        bool floorKnown = false;
+        int? floorEstimate = null;
+        if (referenceAltitude.HasValue && trustedAltitude)
+        {
+            floorEstimate = (int)Math.Round((altitudeMeters!.Value - referenceAltitude.Value) / GroupArrival.MetersPerFloor);
+            floorKnown = true;
+        }
+
+        return new StageEvaluation(
+            HasReachedBuilding: hasReachedBuilding,
+            BuildingJustReached: buildingJustReached,
+            DistanceToBuildingMeters: distanceToBuilding,
+            BuildingAltitudeToLatch: buildingAltitudeToLatch,
+            HasReachedDestination: hasReachedDestination,
+            DestinationJustReached: destinationJustReached,
+            DestinationConsecutiveInsideCount: consecutiveInside,
+            DistanceToDestinationMeters: distanceToDestination,
+            FloorKnown: floorKnown,
+            FloorEstimate: floorEstimate);
     }
 
     // ------------------------------------------------------------
@@ -164,6 +342,8 @@ public sealed class GroupArrivalService(TodoSmartAlertsContext db, ILogger<Group
         double latitude,
         double longitude,
         double? accuracyMeters,
+        double? altitudeMeters = null,
+        double? altitudeAccuracyMeters = null,
         CancellationToken ct = default)
     {
         var task = await db.Tasks
@@ -212,6 +392,36 @@ public sealed class GroupArrivalService(TodoSmartAlertsContext db, ILogger<Group
         member.LastAccuracyMeters = accuracyMeters.HasValue ? (decimal)accuracyMeters.Value : null;
         member.LastLocationAt = nowPkt;
         member.LastDistanceMeters = distance;
+        member.LastAltitudeMeters = altitudeMeters;
+        member.LastAltitudeAccuracyMeters = altitudeAccuracyMeters;
+
+        // ------------------------------------------------
+        // STAGES 2-4 — building / floor / destination
+        // ------------------------------------------------
+        // Shares the exact evaluation used by the demo-trip simulation.
+        // No-ops entirely when BuildingLatitude/DestinationLatitude are
+        // null, i.e. every arrival task created before this feature.
+        var stageEvaluation = EvaluateStages(
+            task, latitude, longitude, accuracyMeters, altitudeMeters, altitudeAccuracyMeters,
+            member.HasReachedBuilding, member.HasReachedDestination, member.DestinationConsecutiveInsideCount);
+
+        if (stageEvaluation.BuildingAltitudeToLatch.HasValue && !task.BuildingAltitudeMeters.HasValue)
+        {
+            task.BuildingAltitudeMeters = stageEvaluation.BuildingAltitudeToLatch.Value;
+        }
+
+        member.HasReachedBuilding = stageEvaluation.HasReachedBuilding;
+        if (stageEvaluation.BuildingJustReached)
+        {
+            member.BuildingReachedAt = nowPkt;
+        }
+
+        member.HasReachedDestination = stageEvaluation.HasReachedDestination;
+        if (stageEvaluation.DestinationJustReached)
+        {
+            member.DestinationArrivedAt = nowPkt;
+        }
+        member.DestinationConsecutiveInsideCount = stageEvaluation.DestinationConsecutiveInsideCount;
 
         // Keep the live arrival state current until the task is marked Done.
         // The notification latch below remains set after the first alert, so
@@ -313,6 +523,74 @@ public sealed class GroupArrivalService(TodoSmartAlertsContext db, ILogger<Group
             await notificationTransaction.CommitAsync(ct);
         }
 
+        // ------------------------------------------------
+        // SECOND, INDEPENDENT NOTIFICATION — destination stage
+        // ------------------------------------------------
+        // Mirrors the block above exactly, against DestinationArrivalNotified
+        // rather than ArrivalNotified. Never reuses the first latch, and
+        // fires regardless of whether the first notification already did —
+        // the two milestones are unrelated once both are configured.
+        bool hasDestinationStage = task.DestinationLatitude.HasValue && task.DestinationLongitude.HasValue;
+
+        int destinationArrivedCount = await db.TaskRequiredMembers
+            .CountAsync(m => m.TaskId == taskId && m.HasReachedDestination, ct);
+
+        bool allReachedDestination = hasDestinationStage && requiredCount > 0 &&
+                                      destinationArrivedCount == requiredCount;
+
+        bool destinationAlertAlreadySent = await db.Tasks.AsNoTracking()
+            .Where(t => t.Id == taskId)
+            .Select(t => t.DestinationArrivalNotified)
+            .SingleAsync(ct);
+
+        bool destinationNotificationSent = false;
+
+        if (allReachedDestination && !destinationAlertAlreadySent)
+        {
+            await using var destinationNotificationTransaction = await db.Database.BeginTransactionAsync(ct);
+            int destinationClaimed = await db.Tasks
+                .Where(t => t.Id == taskId && !t.DestinationArrivalNotified)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(t => t.DestinationArrivalNotified, true)
+                    .SetProperty(t => t.DestinationArrivalNotifiedAt, nowPkt)
+                    .SetProperty(t => t.UpdatedAt, AppClock.Now), ct);
+
+            if (destinationClaimed == 1)
+            {
+                var destination = string.IsNullOrWhiteSpace(task.DestinationName)
+                    ? "the destination"
+                    : task.DestinationName!.Trim();
+                var reachedMemberNames = await db.TaskRequiredMembers
+                    .Where(m => m.TaskId == taskId && m.HasReachedDestination)
+                    .Select(m => (m.User.FirstName + " " + m.User.LastName).Trim())
+                    .ToListAsync(ct);
+                var reachedMembers = string.Join(", ", reachedMemberNames);
+
+                db.Notifications.Add(new Notification
+                {
+                    TaskId = taskId,
+                    UserId = task.CreatedBy,
+                    SenderId = null,
+                    Type = GroupArrival.DestinationNotificationType,
+                    Message =
+                        $"{reachedMembers} have reached the exact destination at {destination}. " +
+                        "All required members are there.",
+                    IsRead = false,
+                    SentAt = AppClock.Now
+                });
+
+                await db.SaveChangesAsync(ct);
+
+                destinationNotificationSent = true;
+
+                logger.LogInformation(
+                    "Group destination arrival complete for task {TaskId} ({Count} members). " +
+                    "Notified creator {CreatorId}.",
+                    taskId, requiredCount, task.CreatedBy);
+            }
+            await destinationNotificationTransaction.CommitAsync(ct);
+        }
+
         string status = allArrived ? GroupArrival.AllArrived : GroupArrival.Waiting;
 
         return new ArrivalUpdateResult(
@@ -322,7 +600,20 @@ public sealed class GroupArrivalService(TodoSmartAlertsContext db, ILogger<Group
             RequiredCount: requiredCount,
             AllArrived: allArrived,
             NotificationSent: notificationSent,
-            GroupArrivalStatus: status);
+            GroupArrivalStatus: status,
+            HasBuildingStage: task.BuildingLatitude.HasValue && task.BuildingLongitude.HasValue,
+            HasReachedBuilding: member.HasReachedBuilding,
+            DistanceToBuildingMeters: stageEvaluation.DistanceToBuildingMeters.HasValue
+                ? Math.Round(stageEvaluation.DistanceToBuildingMeters.Value, 1) : null,
+            HasDestinationStage: hasDestinationStage,
+            HasReachedDestination: member.HasReachedDestination,
+            DistanceToDestinationMeters: stageEvaluation.DistanceToDestinationMeters.HasValue
+                ? Math.Round(stageEvaluation.DistanceToDestinationMeters.Value, 1) : null,
+            DestinationArrivedCount: destinationArrivedCount,
+            AllReachedDestination: allReachedDestination,
+            DestinationNotificationSent: destinationNotificationSent,
+            FloorKnown: stageEvaluation.FloorKnown,
+            FloorEstimate: stageEvaluation.FloorEstimate);
     }
 
     // ------------------------------------------------------------
@@ -355,10 +646,20 @@ public sealed class GroupArrivalService(TodoSmartAlertsContext db, ILogger<Group
                 .SetProperty(m => m.LastLongitude, (decimal?)null)
                 .SetProperty(m => m.LastAccuracyMeters, (decimal?)null)
                 .SetProperty(m => m.LastLocationAt, (DateTime?)null)
-                .SetProperty(m => m.LastDistanceMeters, (double?)null), ct);
+                .SetProperty(m => m.LastDistanceMeters, (double?)null)
+                .SetProperty(m => m.HasReachedBuilding, false)
+                .SetProperty(m => m.BuildingReachedAt, (DateTime?)null)
+                .SetProperty(m => m.HasReachedDestination, false)
+                .SetProperty(m => m.DestinationArrivedAt, (DateTime?)null)
+                .SetProperty(m => m.DestinationConsecutiveInsideCount, 0)
+                .SetProperty(m => m.LastAltitudeMeters, (double?)null)
+                .SetProperty(m => m.LastAltitudeAccuracyMeters, (double?)null), ct);
 
         task.ArrivalNotified = false;
         task.ArrivalNotifiedAt = null;
+        task.DestinationArrivalNotified = false;
+        task.DestinationArrivalNotifiedAt = null;
+        task.BuildingAltitudeMeters = null;
         task.GroupArrivalStatus = GroupArrival.Waiting;
         task.UpdatedAt = AppClock.Now;
 
@@ -412,24 +713,52 @@ public sealed class GroupArrivalService(TodoSmartAlertsContext db, ILogger<Group
                 m.LastAccuracyMeters,
                 m.LastLocationAt,
                 m.LastLatitude,
-                m.LastLongitude
+                m.LastLongitude,
+                m.HasReachedBuilding,
+                m.BuildingReachedAt,
+                m.HasReachedDestination,
+                m.DestinationArrivedAt,
+                m.LastAltitudeMeters,
+                m.LastAltitudeAccuracyMeters
             })
             .ToListAsync(ct);
 
-        var members = rows.Select(m => new
+        var members = rows.Select(m =>
         {
-            id = m.Id,
-            userId = m.UserId,
-            name = (m.Name ?? "").Trim(),
-            hasArrived = m.HasArrived,
-            arrivalStatus = m.HasArrived ? "ARRIVED" : m.LeftLocation ? "LEFT LOCATION" : m.LastLocationAt == null ? "WAITING" : "ON THE WAY",
-            arrivedAt = m.ArrivedAt,
-            distanceMeters = m.LastDistanceMeters,
-            lastSeenAt = m.LastLocationAt,
-            // Coordinates are omitted entirely for non-creators rather than
-            // zeroed, so a client cannot mistake 0,0 for a real position.
-            lastLatitude = isCreator ? m.LastLatitude : null,
-            lastLongitude = isCreator ? m.LastLongitude : null
+            bool floorKnown = m.LastAltitudeMeters.HasValue && m.LastAltitudeAccuracyMeters.HasValue &&
+                               m.LastAltitudeAccuracyMeters.Value <= GroupArrival.MaxTrustedAltitudeAccuracyMeters &&
+                               task.BuildingAltitudeMeters.HasValue;
+            int? floorEstimate = floorKnown
+                ? (int?)Math.Round((m.LastAltitudeMeters!.Value - (double)task.BuildingAltitudeMeters!.Value) / GroupArrival.MetersPerFloor)
+                : null;
+
+            return new
+            {
+                id = m.Id,
+                userId = m.UserId,
+                name = (m.Name ?? "").Trim(),
+                hasArrived = m.HasArrived,
+                arrivalStatus = m.HasArrived ? "ARRIVED" : m.LeftLocation ? "LEFT LOCATION" : m.LastLocationAt == null ? "WAITING" : "ON THE WAY",
+                arrivedAt = m.ArrivedAt,
+                distanceMeters = m.LastDistanceMeters,
+                lastSeenAt = m.LastLocationAt,
+                // Coordinates are omitted entirely for non-creators rather than
+                // zeroed, so a client cannot mistake 0,0 for a real position.
+                lastLatitude = isCreator ? m.LastLatitude : null,
+                lastLongitude = isCreator ? m.LastLongitude : null,
+
+                // Stages 2-4. Status flags/timestamps are shown to everyone who
+                // can already see this member's row (same tier as hasArrived
+                // above); only the raw altitude numbers stay creator-only.
+                hasReachedBuilding = m.HasReachedBuilding,
+                buildingReachedAt = m.BuildingReachedAt,
+                hasReachedDestination = m.HasReachedDestination,
+                destinationArrivedAt = m.DestinationArrivedAt,
+                floorKnown,
+                floorEstimate,
+                lastAltitudeMeters = isCreator ? m.LastAltitudeMeters : null,
+                lastAltitudeAccuracyMeters = isCreator ? m.LastAltitudeAccuracyMeters : null
+            };
         }).ToList();
 
         int requiredCount = members.Count;
@@ -441,7 +770,7 @@ public sealed class GroupArrivalService(TodoSmartAlertsContext db, ILogger<Group
         {
             var demo = await db.TaskDemoTrips.AsNoTracking()
                 .Where(d => d.TaskId == taskId)
-                .Select(d => new { d.IsRunning, d.ArrivalNotified, d.StartedAt, d.CompletedAt })
+                .Select(d => new { d.IsRunning, d.ArrivalNotified, d.DestinationArrivalNotified, d.StartedAt, d.CompletedAt })
                 .FirstOrDefaultAsync(ct);
             if (demo != null)
             {
@@ -466,7 +795,11 @@ public sealed class GroupArrivalService(TodoSmartAlertsContext db, ILogger<Group
                                 simulated.HasArrived,
                                 simulated.IsRunning,
                                 simulated.ArrivedAt,
-                                simulated.UpdatedAt
+                                simulated.UpdatedAt,
+                                simulated.HasReachedBuilding,
+                                simulated.BuildingReachedAt,
+                                simulated.HasReachedDestination,
+                                simulated.DestinationArrivedAt
                             })
                             .FirstOrDefault()
                     }).ToListAsync(ct);
@@ -483,13 +816,20 @@ public sealed class GroupArrivalService(TodoSmartAlertsContext db, ILogger<Group
                         ? "WAITING"
                         : member.simulated.HasArrived ? "ARRIVED" : "ON THE WAY",
                     arrivedAt = member.simulated?.ArrivedAt,
-                    lastSeenAt = member.simulated?.UpdatedAt
+                    lastSeenAt = member.simulated?.UpdatedAt,
+                    hasReachedBuilding = member.simulated?.HasReachedBuilding ?? false,
+                    buildingReachedAt = member.simulated?.BuildingReachedAt,
+                    hasReachedDestination = member.simulated?.HasReachedDestination ?? false,
+                    destinationArrivedAt = member.simulated?.DestinationArrivedAt
                 }).ToList();
                 demoTrip = new
                 {
                     isRunning = demo.IsRunning,
                     allArrived = demoMembers.Count > 0 && demoMembers.All(m => m.hasArrived),
                     arrivalNotified = demo.ArrivalNotified,
+                    allReachedDestination = task.DestinationLatitude.HasValue && task.DestinationLongitude.HasValue &&
+                                             demoMembers.Count > 0 && demoMembers.All(m => m.hasReachedDestination),
+                    destinationArrivalNotified = demo.DestinationArrivalNotified,
                     startedAt = demo.StartedAt,
                     completedAt = demo.CompletedAt,
                     members = demoMembers
@@ -527,6 +867,27 @@ public sealed class GroupArrivalService(TodoSmartAlertsContext db, ILogger<Group
             // The single fact the UI keys its banner off. Computed here, never
             // taken from the client.
             isComplete = requiredCount > 0 && arrivedCount == requiredCount,
+
+            // -------- Stages 2-4 — building / floor / destination --------
+            // hasBuildingStage/hasDestinationStage are false (and every
+            // other field below meaningless-but-harmless) for every arrival
+            // task created before this feature, since the coordinates are
+            // null — the UI is expected to gate its new sections on these.
+            hasBuildingStage = task.BuildingLatitude.HasValue && task.BuildingLongitude.HasValue,
+            buildingLatitude = task.BuildingLatitude,
+            buildingLongitude = task.BuildingLongitude,
+            buildingGeofenceRadiusMeters = task.BuildingGeofenceRadiusMeters,
+            floorLabel = task.FloorLabel,
+
+            hasDestinationStage = task.DestinationLatitude.HasValue && task.DestinationLongitude.HasValue,
+            destinationLatitude = task.DestinationLatitude,
+            destinationLongitude = task.DestinationLongitude,
+            destinationGeofenceRadiusMeters = task.DestinationGeofenceRadiusMeters,
+            destinationArrivedCount = members.Count(m => m.hasReachedDestination),
+            destinationArrivalNotified = task.DestinationArrivalNotified,
+            destinationArrivalNotifiedAt = task.DestinationArrivalNotifiedAt,
+            isDestinationComplete = task.DestinationLatitude.HasValue && task.DestinationLongitude.HasValue &&
+                                     requiredCount > 0 && members.Count(m => m.hasReachedDestination) == requiredCount,
 
             canReset = isCreator,
             canResetDemo = isCreator,

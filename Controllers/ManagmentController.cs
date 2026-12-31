@@ -1324,6 +1324,45 @@ namespace TODOLISTAPI.Controllers
                     return BadRequest(new { success = false, message = "Arrival tasks require a group, destination, and a radius of 100, 200, or 500 metres." });
                 }
 
+                // -------------------- building / destination stages (optional) --------------------
+                bool buildingPointProvided = model.BuildingLatitude.HasValue || model.BuildingLongitude.HasValue;
+                bool destinationPointProvided = model.DestinationLatitude.HasValue || model.DestinationLongitude.HasValue;
+
+                if (buildingPointProvided && (!model.BuildingLatitude.HasValue || !model.BuildingLongitude.HasValue))
+                {
+                    return BadRequest(new { success = false, message = "Building point requires both BuildingLatitude and BuildingLongitude." });
+                }
+
+                if (destinationPointProvided && (!model.DestinationLatitude.HasValue || !model.DestinationLongitude.HasValue))
+                {
+                    return BadRequest(new { success = false, message = "Destination point requires both DestinationLatitude and DestinationLongitude." });
+                }
+
+                if (model.BuildingLatitude is < -90 or > 90 || model.DestinationLatitude is < -90 or > 90)
+                {
+                    return BadRequest(new { success = false, message = "Latitude must be between -90 and 90." });
+                }
+
+                if (model.BuildingLongitude is < -180 or > 180 || model.DestinationLongitude is < -180 or > 180)
+                {
+                    return BadRequest(new { success = false, message = "Longitude must be between -180 and 180." });
+                }
+
+                if (model.BuildingGeofenceRadiusMeters is < GroupArrival.MinStageRadiusMeters or > GroupArrival.MaxStageRadiusMeters)
+                {
+                    return BadRequest(new { success = false, message = $"BuildingGeofenceRadiusMeters must be between {GroupArrival.MinStageRadiusMeters} and {GroupArrival.MaxStageRadiusMeters}." });
+                }
+
+                if (model.DestinationGeofenceRadiusMeters is < GroupArrival.MinStageRadiusMeters or > GroupArrival.MaxStageRadiusMeters)
+                {
+                    return BadRequest(new { success = false, message = $"DestinationGeofenceRadiusMeters must be between {GroupArrival.MinStageRadiusMeters} and {GroupArrival.MaxStageRadiusMeters}." });
+                }
+
+                if (!model.IsGroupArrival && (buildingPointProvided || destinationPointProvided))
+                {
+                    return BadRequest(new { success = false, message = "Building/destination stages are only available on group arrival tasks." });
+                }
+
                 // -------------------- recurrence (optional) --------------------
                 // Absent / null / "None" keeps the request exactly as it was
                 // before this feature existed: a one-off task, no series row.
@@ -1579,6 +1618,51 @@ namespace TODOLISTAPI.Controllers
                     });
                 }
 
+                // -------------------- task visibility --------------------
+                // Custom Task Privacy & Visibility Management. Absent/null
+                // keeps the historical default ("Selected" + empty
+                // audience = private, exactly as before this feature).
+                if (!TaskVisibilityOptions.TryNormalize(model.Visibility, out var taskVisibility))
+                {
+                    return BadRequest(new
+                    {
+                        success = false,
+                        message = "Visibility must be Everyone, MyGroups or Selected."
+                    });
+                }
+
+                var visibilityUserIds = new List<int>();
+
+                if (taskVisibility == TaskVisibilityOptions.Selected)
+                {
+                    visibilityUserIds = (model.VisibilityUserIds ?? new List<int>())
+                        .Where(uid => uid > 0 && uid != loggedInUserId)
+                        .Distinct()
+                        .ToList();
+
+                    if (visibilityUserIds.Count > 0)
+                    {
+                        // Creator and caller are the same person here, so the
+                        // caller's own directory is the right one to validate
+                        // against (unlike the edit endpoint, which validates
+                        // against the task OWNER's directory instead).
+                        var ownDirectory = await TaskRecipientDirectory.LoadAsync(
+                            _context, loggedInUserId, HttpContext.RequestAborted);
+                        var allowedVisibilityIds = ownDirectory.Contacts
+                            .Select(c => c.UserId)
+                            .ToHashSet();
+
+                        if (visibilityUserIds.Any(uid => !allowedVisibilityIds.Contains(uid)))
+                        {
+                            return StatusCode(403, new
+                            {
+                                success = false,
+                                message = "Selected people must be an active registered contact."
+                            });
+                        }
+                    }
+                }
+
                 // -------------------- persist --------------------
                 await using var transaction =
                     await _context.Database.BeginTransactionAsync();
@@ -1608,11 +1692,24 @@ namespace TODOLISTAPI.Controllers
                     Status = "Pending",
 
                     Priority = taskPriority,
+                    Visibility = taskVisibility,
 
                     IsGroupArrival = model.IsGroupArrival,
                     GroupArrivalStatus = model.IsGroupArrival ? GroupArrival.Waiting : null,
                     DestinationName = model.IsGroupArrival ? (model.DestinationName?.Trim() ?? model.Title.Trim()) : null,
                     DestinationAddress = model.IsGroupArrival ? model.DestinationAddress?.Trim() : null,
+
+                    BuildingLatitude = model.IsGroupArrival ? model.BuildingLatitude : null,
+                    BuildingLongitude = model.IsGroupArrival ? model.BuildingLongitude : null,
+                    BuildingGeofenceRadiusMeters = model.IsGroupArrival
+                        ? model.BuildingGeofenceRadiusMeters ?? GroupArrival.DefaultBuildingRadiusMeters
+                        : GroupArrival.DefaultBuildingRadiusMeters,
+                    DestinationLatitude = model.IsGroupArrival ? model.DestinationLatitude : null,
+                    DestinationLongitude = model.IsGroupArrival ? model.DestinationLongitude : null,
+                    DestinationGeofenceRadiusMeters = model.IsGroupArrival
+                        ? model.DestinationGeofenceRadiusMeters ?? GroupArrival.DefaultDestinationRadiusMeters
+                        : GroupArrival.DefaultDestinationRadiusMeters,
+                    FloorLabel = model.IsGroupArrival ? model.FloorLabel?.Trim() : null,
 
                     CreatedAt = AppClock.Now,
                     UpdatedAt = AppClock.Now
@@ -1676,6 +1773,18 @@ namespace TODOLISTAPI.Controllers
                 _context.Tasks.Add(task);
 
                 await _context.SaveChangesAsync();
+
+                if (taskVisibility == TaskVisibilityOptions.Selected && visibilityUserIds.Count > 0)
+                {
+                    _context.TaskVisibilityUsers.AddRange(visibilityUserIds.Select(uid => new TaskVisibilityUser
+                    {
+                        TaskId = task.Id,
+                        SelectedUserId = uid,
+                        AddedAt = AppClock.Now
+                    }));
+
+                    await _context.SaveChangesAsync();
+                }
 
                 if (model.IsGroupArrival)
                 {
@@ -1982,6 +2091,132 @@ namespace TODOLISTAPI.Controllers
                     });
                 }
 
+                // -------------------- group arrival (edit-time) --------------------
+                // IsGroupArrival itself is NOT editable here — converting a task
+                // between a plain group task and an arrival task is a structural
+                // change this endpoint does not support. Everything else about an
+                // EXISTING arrival task (destination name/address, required
+                // members, building point, floor label, final destination) is
+                // editable, mirroring exactly what CreateTask lets the creator set.
+                if (task.IsGroupArrival)
+                {
+                    if (request.GeofenceRadiusMeters.HasValue && request.GeofenceRadiusMeters.Value is not (100 or 200 or 500))
+                    {
+                        return BadRequest(new { success = false, message = "Arrival tasks require a radius of 100, 200, or 500 metres." });
+                    }
+
+                    bool buildingPointProvided = request.BuildingLatitude.HasValue || request.BuildingLongitude.HasValue;
+                    bool destinationPointProvided = request.DestinationLatitude.HasValue || request.DestinationLongitude.HasValue;
+
+                    if (buildingPointProvided && (!request.BuildingLatitude.HasValue || !request.BuildingLongitude.HasValue))
+                    {
+                        return BadRequest(new { success = false, message = "Building point requires both BuildingLatitude and BuildingLongitude." });
+                    }
+
+                    if (destinationPointProvided && (!request.DestinationLatitude.HasValue || !request.DestinationLongitude.HasValue))
+                    {
+                        return BadRequest(new { success = false, message = "Destination point requires both DestinationLatitude and DestinationLongitude." });
+                    }
+
+                    if (request.BuildingLatitude is < -90 or > 90 || request.DestinationLatitude is < -90 or > 90)
+                    {
+                        return BadRequest(new { success = false, message = "Latitude must be between -90 and 90." });
+                    }
+
+                    if (request.BuildingLongitude is < -180 or > 180 || request.DestinationLongitude is < -180 or > 180)
+                    {
+                        return BadRequest(new { success = false, message = "Longitude must be between -180 and 180." });
+                    }
+
+                    if (request.BuildingGeofenceRadiusMeters is < GroupArrival.MinStageRadiusMeters or > GroupArrival.MaxStageRadiusMeters)
+                    {
+                        return BadRequest(new { success = false, message = $"BuildingGeofenceRadiusMeters must be between {GroupArrival.MinStageRadiusMeters} and {GroupArrival.MaxStageRadiusMeters}." });
+                    }
+
+                    if (request.DestinationGeofenceRadiusMeters is < GroupArrival.MinStageRadiusMeters or > GroupArrival.MaxStageRadiusMeters)
+                    {
+                        return BadRequest(new { success = false, message = $"DestinationGeofenceRadiusMeters must be between {GroupArrival.MinStageRadiusMeters} and {GroupArrival.MaxStageRadiusMeters}." });
+                    }
+
+                    var requiredIds = (request.RequiredMemberIds ?? new List<int>()).Distinct().ToList();
+
+                    if (requiredIds.Count == 0 || requiredIds.Any(rid => rid <= 0 || rid == currentUserId))
+                    {
+                        return BadRequest(new { success = false, message = "Select at least one other registered group member who must arrive." });
+                    }
+
+                    if (task.GroupId.HasValue)
+                    {
+                        var nowPktForValidation = AppClock.Now;
+                        var validRequiredIds = await _context.GroupMembers
+                            .Where(m => m.GroupId == task.GroupId.Value && m.UserId.HasValue && requiredIds.Contains(m.UserId.Value) && m.User != null && m.User.IsActive == true)
+                            .WhereLive(nowPktForValidation).Select(m => m.UserId!.Value).Distinct().ToListAsync();
+
+                        if (validRequiredIds.Count != requiredIds.Count)
+                        {
+                            return BadRequest(new { success = false, message = "Every required member must be an active registered member of the selected group." });
+                        }
+                    }
+
+                    task.DestinationName = string.IsNullOrWhiteSpace(request.DestinationName) ? task.Title.Trim() : request.DestinationName.Trim();
+                    task.DestinationAddress = request.DestinationAddress?.Trim();
+
+                    task.BuildingLatitude = request.BuildingLatitude;
+                    task.BuildingLongitude = request.BuildingLongitude;
+                    task.BuildingGeofenceRadiusMeters = request.BuildingGeofenceRadiusMeters ?? GroupArrival.DefaultBuildingRadiusMeters;
+
+                    task.DestinationLatitude = request.DestinationLatitude;
+                    task.DestinationLongitude = request.DestinationLongitude;
+                    task.DestinationGeofenceRadiusMeters = request.DestinationGeofenceRadiusMeters ?? GroupArrival.DefaultDestinationRadiusMeters;
+
+                    task.FloorLabel = request.FloorLabel?.Trim();
+
+                    var existingRequired = await _context.TaskRequiredMembers.Where(m => m.TaskId == task.Id).ToListAsync();
+                    var existingIds = existingRequired.Select(m => m.UserId).ToHashSet();
+                    var newIdsSet = requiredIds.ToHashSet();
+
+                    if (!existingIds.SetEquals(newIdsSet))
+                    {
+                        _context.TaskRequiredMembers.RemoveRange(existingRequired.Where(m => !newIdsSet.Contains(m.UserId)));
+
+                        foreach (var newId in newIdsSet.Except(existingIds))
+                        {
+                            _context.TaskRequiredMembers.Add(new TaskRequiredMember { TaskId = task.Id, UserId = newId });
+                        }
+
+                        // The roster changed — restart the arrival cycle cleanly
+                        // for whoever remains, the same "everyone starts fresh"
+                        // semantics as the existing reset-arrival action, since
+                        // old progress may no longer make sense against a
+                        // different set of required people.
+                        foreach (var keep in existingRequired.Where(m => newIdsSet.Contains(m.UserId)))
+                        {
+                            keep.HasArrived = false;
+                            keep.LeftLocation = false;
+                            keep.ArrivedAt = null;
+                            keep.LastLatitude = null;
+                            keep.LastLongitude = null;
+                            keep.LastAccuracyMeters = null;
+                            keep.LastLocationAt = null;
+                            keep.LastDistanceMeters = null;
+                            keep.HasReachedBuilding = false;
+                            keep.BuildingReachedAt = null;
+                            keep.HasReachedDestination = false;
+                            keep.DestinationArrivedAt = null;
+                            keep.DestinationConsecutiveInsideCount = 0;
+                            keep.LastAltitudeMeters = null;
+                            keep.LastAltitudeAccuracyMeters = null;
+                        }
+
+                        task.ArrivalNotified = false;
+                        task.ArrivalNotifiedAt = null;
+                        task.DestinationArrivalNotified = false;
+                        task.DestinationArrivalNotifiedAt = null;
+                        task.BuildingAltitudeMeters = null;
+                        task.GroupArrivalStatus = GroupArrival.Waiting;
+                    }
+                }
+
                 // Feature 8 (spec §12.16/§12.20): remember what the task
                 // looked like before this edit. If the destination moved or
                 // someone was assigned manually, an in-progress nearest-
@@ -2233,6 +2468,10 @@ namespace TODOLISTAPI.Controllers
                             : "Task was assigned manually during the assignment process");
                 }
 
+                List<int>? requiredMemberIdsForResponse = task.IsGroupArrival
+                    ? await _context.TaskRequiredMembers.Where(m => m.TaskId == task.Id).Select(m => m.UserId).ToListAsync()
+                    : null;
+
                 return Ok(new
                 {
                     success = true,
@@ -2252,6 +2491,18 @@ namespace TODOLISTAPI.Controllers
                         createdBy = task.CreatedBy,
                         assignedTo = task.AssignedTo,
                         updatedAt = task.UpdatedAt,
+
+                        isGroupArrival = task.IsGroupArrival,
+                        destinationName = task.DestinationName,
+                        destinationAddress = task.DestinationAddress,
+                        requiredMemberIds = requiredMemberIdsForResponse,
+                        buildingLatitude = task.BuildingLatitude,
+                        buildingLongitude = task.BuildingLongitude,
+                        buildingGeofenceRadiusMeters = task.BuildingGeofenceRadiusMeters,
+                        destinationLatitude = task.DestinationLatitude,
+                        destinationLongitude = task.DestinationLongitude,
+                        destinationGeofenceRadiusMeters = task.DestinationGeofenceRadiusMeters,
+                        floorLabel = task.FloorLabel,
 
                         recurrenceSeriesId = task.RecurrenceSeriesId,
                         isRecurring = series != null,
@@ -2860,6 +3111,26 @@ namespace TODOLISTAPI.Controllers
 
         public string? DestinationAddress { get; set; }
 
+        // -------------------- group arrival: building / floor / destination stages ----
+        // All optional, create-only (mirrors DestinationName/DestinationAddress
+        // above), and only applied when IsGroupArrival is true. Omitted =>
+        // stages 2-4 are inert for this task, exactly like every arrival
+        // task created before this feature existed.
+        public decimal? BuildingLatitude { get; set; }
+
+        public decimal? BuildingLongitude { get; set; }
+
+        public int? BuildingGeofenceRadiusMeters { get; set; }
+
+        public decimal? DestinationLatitude { get; set; }
+
+        public decimal? DestinationLongitude { get; set; }
+
+        public int? DestinationGeofenceRadiusMeters { get; set; }
+
+        [MaxLength(100)]
+        public string? FloorLabel { get; set; }
+
         // -------------------- recurrence (all optional) --------------------
         // Omitted / null / "None" => the task does not repeat, which is the
         // behaviour every existing caller already gets.
@@ -2880,6 +3151,19 @@ namespace TODOLISTAPI.Controllers
         // Optional response window override in minutes; clamped by
         // TaskAssignmentService.ResolveTimeoutMinutes.
         public int? ResponseTimeoutMinutes { get; set; }
+
+        // -------------------- task visibility (all optional) ----------
+        // Custom Task Privacy & Visibility Management. Omitted / null =>
+        // "Selected" with an empty audience, i.e. today's exact behaviour
+        // (private to creator/assignee/group) — every existing client
+        // that never sends this field is unaffected.
+        public string? Visibility { get; set; }
+
+        // Only read when Visibility == "Selected". Validated against the
+        // creating user's own contact directory (they are both owner and
+        // caller here, so there is no ambiguity about whose contacts).
+        [MaxLength(100)]
+        public List<int>? VisibilityUserIds { get; set; }
     }
 
     public class CreateGroupRequest
@@ -2947,6 +3231,31 @@ namespace TODOLISTAPI.Controllers
         public List<int>? RecurrenceDaysOfWeek { get; set; }
 
         public int? RecurrenceDayOfMonth { get; set; }
+
+        // -------------------- group arrival (only applied when the task IS
+        // already an arrival task — IsGroupArrival itself is not editable
+        // here) --------------------
+        public string? DestinationName { get; set; }
+
+        public string? DestinationAddress { get; set; }
+
+        [MaxLength(100)]
+        public List<int>? RequiredMemberIds { get; set; }
+
+        public decimal? BuildingLatitude { get; set; }
+
+        public decimal? BuildingLongitude { get; set; }
+
+        public int? BuildingGeofenceRadiusMeters { get; set; }
+
+        public decimal? DestinationLatitude { get; set; }
+
+        public decimal? DestinationLongitude { get; set; }
+
+        public int? DestinationGeofenceRadiusMeters { get; set; }
+
+        [StringLength(100)]
+        public string? FloorLabel { get; set; }
     }
 
     public class ForwardTaskRequest

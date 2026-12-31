@@ -54,10 +54,12 @@ public enum AttachmentAccess
 public sealed class TaskAttachmentAccess
 {
     private readonly TodoSmartAlertsContext _context;
+    private readonly TaskVisibilityAccess _visibility;
 
-    public TaskAttachmentAccess(TodoSmartAlertsContext context)
+    public TaskAttachmentAccess(TodoSmartAlertsContext context, TaskVisibilityAccess visibility)
     {
         _context = context;
+        _visibility = visibility;
     }
 
     /// <summary>
@@ -76,7 +78,7 @@ public sealed class TaskAttachmentAccess
         var task = await _context.Tasks
             .AsNoTracking()
             .Where(t => t.Id == taskId)
-            .Select(t => new { t.Id, t.GroupId, t.CreatedBy })
+            .Select(t => new { t.Id, t.GroupId, t.CreatedBy, t.Visibility })
             .FirstOrDefaultAsync(cancellationToken);
 
         if (task == null)
@@ -86,8 +88,17 @@ public sealed class TaskAttachmentAccess
 
         if (task.GroupId == null)
         {
-            // PERSONAL TASK — its creator and nobody else.
-            return task.CreatedBy == userId ? AttachmentAccess.Upload : AttachmentAccess.None;
+            // PERSONAL TASK — its creator, or (view-only) anyone the
+            // task's Visibility widens access to.
+            if (task.CreatedBy == userId)
+            {
+                return AttachmentAccess.Upload;
+            }
+
+            return await _visibility.CanViewTaskAsync(
+                task.Id, task.CreatedBy, task.GroupId, task.Visibility, userId, cancellationToken)
+                ? AttachmentAccess.Read
+                : AttachmentAccess.None;
         }
 
         // GROUP TASK — the group's creator or a currently live member.
@@ -112,7 +123,17 @@ public sealed class TaskAttachmentAccess
             userId,
             cancellationToken);
 
-        return canRead ? AttachmentAccess.Upload : AttachmentAccess.None;
+        if (canRead)
+        {
+            return AttachmentAccess.Upload;
+        }
+
+        // Floor access failed — view-only (never Upload) if Visibility
+        // widens it to this user.
+        return await _visibility.CanViewTaskAsync(
+            task.Id, task.CreatedBy, task.GroupId, task.Visibility, userId, cancellationToken)
+            ? AttachmentAccess.Read
+            : AttachmentAccess.None;
     }
 
     /// <summary>

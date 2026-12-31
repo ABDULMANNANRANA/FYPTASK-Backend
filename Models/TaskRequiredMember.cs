@@ -63,6 +63,42 @@ public partial class TaskRequiredMember
     /// </summary>
     public double? LastDistanceMeters { get; set; }
 
+    // ------------------------------------------------------------
+    // Building / destination stages (independent of HasArrived
+    // above, which stays the monitoring-radius flag exactly as
+    // before). Null/false/0 for every task that doesn't configure
+    // these stages. See GroupArrivalService.EvaluateStages.
+    // ------------------------------------------------------------
+
+    /// <summary>Sticky — set once true, never flips back (status only, no notification tied to it).</summary>
+    public bool HasReachedBuilding { get; set; }
+
+    public DateTime? BuildingReachedAt { get; set; }
+
+    /// <summary>Sticky — set once true, never flips back. Requires DestinationConsecutiveInsideCount readings first.</summary>
+    public bool HasReachedDestination { get; set; }
+
+    public DateTime? DestinationArrivedAt { get; set; }
+
+    /// <summary>
+    /// Consecutive "inside the destination geofence" readings so far.
+    /// Resets to 0 the instant a reading falls outside. Flips
+    /// HasReachedDestination once it reaches
+    /// GroupArrival.DestinationConsecutiveReadingsRequired — the
+    /// false-positive guard the monitoring radius doesn't need
+    /// (that one is a single reading, by design, unchanged).
+    /// </summary>
+    public int DestinationConsecutiveInsideCount { get; set; }
+
+    /// <summary>
+    /// Most recent altitude reading, if the device/library provided
+    /// one. Never required — floor estimation degrades to
+    /// "Floor Unknown" when this or its accuracy is missing/unreliable.
+    /// </summary>
+    public double? LastAltitudeMeters { get; set; }
+
+    public double? LastAltitudeAccuracyMeters { get; set; }
+
     public virtual Task Task { get; set; } = null!;
 
     public virtual User User { get; set; } = null!;

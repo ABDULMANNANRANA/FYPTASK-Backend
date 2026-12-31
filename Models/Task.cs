@@ -43,6 +43,33 @@ public partial class Task
     /// ============================================================
     public string Priority { get; set; } = TaskPriorityOptions.Medium;
 
+    /// <summary>
+    /// ============================================================
+    /// TASK VISIBILITY  (Custom Task Privacy & Visibility Management)
+    /// ============================================================
+    /// Everyone | MyGroups | Selected. See <see cref="TaskVisibilityOptions"/>.
+    ///
+    /// This is a pure WIDENING on top of every existing access rule
+    /// (creator / assignee / group-member floor access never changes).
+    /// "Selected" with zero <see cref="VisibilityUsers"/> rows is the
+    /// default and is indistinguishable from the feature not existing
+    /// at all — so every row created before this feature shipped keeps
+    /// behaving exactly as it did before, via the column default.
+    ///
+    /// Scope is direct-access only: this never changes which tasks
+    /// appear in anyone's Personal/Group/History/Dashboard/Report
+    /// lists — those queries are untouched. It only widens who may
+    /// open a task by its id, plus its comments (view only) and
+    /// attachments (view only). See Services/TaskVisibilityAccess.cs.
+    /// ============================================================
+    public string Visibility { get; set; } = TaskVisibilityOptions.Selected;
+
+    // The "Selected People" audience. Only consulted when
+    // Visibility == Selected; otherwise simply ignored (not cleared),
+    // so switching back to Selected People later remembers nothing
+    // stale — the edit endpoint always replaces this set explicitly.
+    public virtual ICollection<TaskVisibilityUser> VisibilityUsers { get; set; } = new List<TaskVisibilityUser>();
+
     public DateTime CreatedAt { get; set; }
 
     public DateTime UpdatedAt { get; set; }
@@ -66,6 +93,62 @@ public partial class Task
     public bool ArrivalNotified { get; set; }
 
     public DateTime? ArrivalNotifiedAt { get; set; }
+
+    /// <summary>
+    /// ============================================================
+    /// GROUP ARRIVAL — BUILDING / FLOOR / DESTINATION STAGES
+    /// ============================================================
+    /// Three independent, optional stages layered on top of the
+    /// existing monitoring radius (Latitude/Longitude/
+    /// GeofenceRadiusMeters above, which keeps meaning exactly what
+    /// it always has — "the monitoring radius" — and is never
+    /// touched by this block).
+    ///
+    /// Null Building/Destination coordinates mean "not configured
+    /// for this task" — every arrival task created before this
+    /// feature existed has null here, so stages 2-4 are simply
+    /// inert for it and it behaves exactly as it did before.
+    /// See Services/GroupArrivalService.cs's EvaluateStages.
+    /// ============================================================
+    public decimal? BuildingLatitude { get; set; }
+
+    public decimal? BuildingLongitude { get; set; }
+
+    public int BuildingGeofenceRadiusMeters { get; set; }
+
+    /// <summary>
+    /// Reference altitude for floor estimation, latched once (never
+    /// overwritten) from the first trusted altitude reading taken
+    /// while a required member is inside the building geofence. Null
+    /// until then, or forever on a device/task where no trustworthy
+    /// altitude reading ever arrives — floor estimation simply stays
+    /// "Floor Unknown" in that case, never a hard failure.
+    /// </summary>
+    public decimal? BuildingAltitudeMeters { get; set; }
+
+    public decimal? DestinationLatitude { get; set; }
+
+    public decimal? DestinationLongitude { get; set; }
+
+    public int DestinationGeofenceRadiusMeters { get; set; }
+
+    /// <summary>
+    /// Second, independent idempotency latch — mirrors ArrivalNotified
+    /// above exactly, but for "all required members reached the
+    /// destination geofence" rather than "all required members
+    /// entered the monitoring radius". Never reuses ArrivalNotified.
+    /// </summary>
+    public bool DestinationArrivalNotified { get; set; }
+
+    public DateTime? DestinationArrivalNotifiedAt { get; set; }
+
+    /// <summary>
+    /// Plain creator-entered label (e.g. "First Floor") — explicitly
+    /// user-reported, never treated as sensor-verified. Shown next to
+    /// the (separately computed, best-effort) estimated floor so the
+    /// director can compare the two.
+    /// </summary>
+    public string? FloorLabel { get; set; }
 
     public int? RecurrenceSeriesId { get; set; }
 
@@ -158,5 +241,47 @@ public static class TaskPriorityOptions
         if (string.Equals(value, Medium, StringComparison.OrdinalIgnoreCase)) return 2;
 
         return 1;
+    }
+}
+
+/// <summary>
+/// Allowed Task.Visibility values + helpers. Mirrors TaskPriorityOptions
+/// exactly, so the API and the mobile client agree on the same three
+/// strings. See Services/TaskVisibilityAccess.cs for what each one means.
+/// </summary>
+public static class TaskVisibilityOptions
+{
+    public const string Everyone = "Everyone";
+    public const string MyGroups = "MyGroups";
+    public const string Selected = "Selected";
+
+    /// <summary>Display order used by selectors.</summary>
+    public static readonly string[] All = { Everyone, MyGroups, Selected };
+
+    /// <summary>
+    /// Case-insensitive, trimmed match against <see cref="All"/>.
+    /// Blank / null means "not provided" and yields Selected — the
+    /// backward-compatible, zero-widening default. Returns false only
+    /// when a non-blank value is not allowed.
+    /// </summary>
+    public static bool TryNormalize(string? value, out string normalized)
+    {
+        normalized = Selected;
+
+        if (string.IsNullOrWhiteSpace(value)) return true;
+
+        var trimmed = value.Trim();
+
+        foreach (var allowed in All)
+        {
+            if (string.Equals(allowed, trimmed, StringComparison.OrdinalIgnoreCase))
+            {
+                normalized = allowed;
+
+                return true;
+            }
+        }
+
+        return false;
     }
 }

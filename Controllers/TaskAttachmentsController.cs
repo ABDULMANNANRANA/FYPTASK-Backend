@@ -117,7 +117,11 @@ namespace TODOLISTAPI.Controllers
 
                 var access = await _access.ForTaskAsync(taskId, userId.Value, cancellationToken);
 
-                if (access == AttachmentAccess.None)
+                // A Visibility-widened viewer can get AttachmentAccess.Read here
+                // (view-only) without ever holding Upload — require the real
+                // floor tier explicitly rather than just "not None", so a
+                // view-only grant can never be used to upload a file.
+                if (access != AttachmentAccess.Upload)
                 {
                     return StatusCode(StatusCodes.Status403Forbidden, new
                     {

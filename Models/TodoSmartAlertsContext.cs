@@ -40,6 +40,11 @@ public partial class TodoSmartAlertsContext : DbContext
 
     public virtual DbSet<TaskMention> TaskMentions { get; set; }
 
+    // Custom Task Privacy & Visibility Management — the "Selected
+    // People" audience list. See Models/TaskVisibilityUser.cs and
+    // Services/TaskVisibilityAccess.cs.
+    public virtual DbSet<TaskVisibilityUser> TaskVisibilityUsers { get; set; }
+
     public virtual DbSet<TaskRecurrence> TaskRecurrences { get; set; }
 
     public virtual DbSet<TaskRequiredMember> TaskRequiredMembers { get; set; }
@@ -332,6 +337,22 @@ public partial class TodoSmartAlertsContext : DbContext
             entity.Property(e => e.IsTimeBased).HasDefaultValue(true);
             entity.Property(e => e.Latitude).HasColumnType("decimal(10, 7)");
             entity.Property(e => e.Longitude).HasColumnType("decimal(10, 7)");
+
+            // -------- GROUP ARRIVAL — building / floor / destination stages --------
+            // Independent of the monitoring-radius columns above. Null
+            // Building/Destination coordinates mean "not configured" —
+            // every pre-existing arrival task has null here and stages
+            // 2-4 are simply inert for it.
+            entity.Property(e => e.BuildingLatitude).HasColumnType("decimal(10, 7)");
+            entity.Property(e => e.BuildingLongitude).HasColumnType("decimal(10, 7)");
+            entity.Property(e => e.BuildingGeofenceRadiusMeters).HasDefaultValue(50);
+            entity.Property(e => e.BuildingAltitudeMeters).HasColumnType("decimal(7, 2)");
+            entity.Property(e => e.DestinationLatitude).HasColumnType("decimal(10, 7)");
+            entity.Property(e => e.DestinationLongitude).HasColumnType("decimal(10, 7)");
+            entity.Property(e => e.DestinationGeofenceRadiusMeters).HasDefaultValue(25);
+            entity.Property(e => e.DestinationArrivalNotified).HasDefaultValue(false);
+            entity.Property(e => e.FloorLabel).HasMaxLength(100);
+
             entity.Property(e => e.Status)
                 .HasMaxLength(20)
                 .IsUnicode(false)
@@ -352,6 +373,22 @@ public partial class TodoSmartAlertsContext : DbContext
                 .IsUnicode(false)
                 .IsRequired()
                 .HasDefaultValue(TaskPriorityOptions.Medium);
+
+            // -------- TASK VISIBILITY (personal AND group tasks) --------
+            // Everyone / MyGroups / Selected, default Selected (= today's
+            // behaviour, zero widening) so every pre-existing row keeps
+            // its old behaviour. Unlike Priority's check constraint (a
+            // raw, untracked SQL script), this one is also declared here
+            // so the EF model and the database can never drift apart.
+            entity.Property(e => e.Visibility)
+                .HasMaxLength(20)
+                .IsUnicode(false)
+                .IsRequired()
+                .HasDefaultValue(TaskVisibilityOptions.Selected);
+
+            entity.ToTable(tb => tb.HasCheckConstraint(
+                "CK_Tasks_Visibility",
+                "[Visibility] IN ('Everyone','MyGroups','Selected')"));
 
             entity.HasOne(d => d.AssignedToNavigation).WithMany(p => p.TaskAssignedToNavigations)
                 .HasForeignKey(d => d.AssignedTo)
@@ -464,6 +501,52 @@ public partial class TodoSmartAlertsContext : DbContext
             entity.HasOne(d => d.Task).WithMany(p => p.TaskMentions)
                 .HasForeignKey(d => d.TaskId)
                 .HasConstraintName("FK_TaskMentions_Task");
+        });
+
+        // ============================================================
+        // TASK VISIBILITY USERS (Custom Task Privacy & Visibility Mgmt)
+        // ============================================================
+        // The "Selected People" audience list. One table for both
+        // personal and group tasks — same shape as TaskMention, but kept
+        // separate rather than reused: TaskMention is tied to mention
+        // notifications and is group-only, and conflating the two would
+        // entangle unrelated features.
+        //
+        //   TaskId         -> Tasks : CASCADE (a deleted task's audience
+        //                 rows go with it)
+        //   SelectedUserId -> Users : NO ACTION (users are deactivated,
+        //                 not deleted, in this schema; NO ACTION also
+        //                 avoids multiple cascade paths in SQL Server —
+        //                 the same choice as TaskAttachments/TaskComments)
+        //
+        // The unique composite index matches the one real query shape:
+        // "the audience of one task", and also prevents duplicate grants.
+        // There is deliberately no reverse "all tasks shared with me"
+        // index — that lookup does not exist anywhere in this feature
+        // (direct-access only, confirmed scope).
+        // ============================================================
+        modelBuilder.Entity<TaskVisibilityUser>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("PK_TaskVisibilityUsers");
+
+            entity.ToTable("TaskVisibilityUsers");
+
+            entity.HasIndex(e => new { e.TaskId, e.SelectedUserId },
+                "UX_TaskVisibilityUsers_Task_SelectedUser").IsUnique();
+
+            entity.Property(e => e.AddedAt)
+                .HasDefaultValueSql("(DATEADD(HOUR, 5, GETUTCDATE()))")
+                .HasColumnType("datetime");
+
+            entity.HasOne(d => d.Task).WithMany(p => p.VisibilityUsers)
+                .HasForeignKey(d => d.TaskId)
+                .OnDelete(DeleteBehavior.Cascade)
+                .HasConstraintName("FK_TaskVisibilityUsers_Task");
+
+            entity.HasOne(d => d.SelectedUser).WithMany()
+                .HasForeignKey(d => d.SelectedUserId)
+                .OnDelete(DeleteBehavior.ClientSetNull)
+                .HasConstraintName("FK_TaskVisibilityUsers_SelectedUser");
         });
 
         modelBuilder.Entity<TaskResponse>(entity =>
@@ -628,6 +711,15 @@ public partial class TodoSmartAlertsContext : DbContext
             entity.Property(e => e.HasArrived).HasDefaultValue(false);
             entity.Property(e => e.LeftLocation).HasDefaultValue(false);
 
+            // -------- GROUP ARRIVAL — building / floor / destination stages --------
+            entity.Property(e => e.HasReachedBuilding).HasDefaultValue(false);
+            entity.Property(e => e.BuildingReachedAt).HasColumnType("datetime");
+            entity.Property(e => e.HasReachedDestination).HasDefaultValue(false);
+            entity.Property(e => e.DestinationArrivedAt).HasColumnType("datetime");
+            entity.Property(e => e.DestinationConsecutiveInsideCount).HasDefaultValue(0);
+            entity.Property(e => e.LastAltitudeMeters).HasColumnType("float");
+            entity.Property(e => e.LastAltitudeAccuracyMeters).HasColumnType("float");
+
             // One row per member per task. Enforced in the DATABASE, not just
             // in the controller, so a retried POST cannot create a duplicate
             // required member and quietly break the "all arrived" maths.
@@ -661,6 +753,7 @@ public partial class TodoSmartAlertsContext : DbContext
             entity.Property(e => e.TaskId).ValueGeneratedNever();
             entity.Property(e => e.IsRunning).HasDefaultValue(false);
             entity.Property(e => e.ArrivalNotified).HasDefaultValue(false);
+            entity.Property(e => e.DestinationArrivalNotified).HasDefaultValue(false);
             entity.Property(e => e.StartedAt).HasColumnType("datetime2");
             entity.Property(e => e.CompletedAt).HasColumnType("datetime2");
             entity.HasOne(e => e.Task).WithOne().HasForeignKey<TaskDemoTrip>(e => e.TaskId)
@@ -677,6 +770,11 @@ public partial class TodoSmartAlertsContext : DbContext
             entity.Property(e => e.IsRunning).HasDefaultValue(false);
             entity.Property(e => e.UpdatedAt).HasColumnType("datetime2");
             entity.Property(e => e.ArrivedAt).HasColumnType("datetime2");
+            entity.Property(e => e.HasReachedBuilding).HasDefaultValue(false);
+            entity.Property(e => e.BuildingReachedAt).HasColumnType("datetime2");
+            entity.Property(e => e.HasReachedDestination).HasDefaultValue(false);
+            entity.Property(e => e.DestinationArrivedAt).HasColumnType("datetime2");
+            entity.Property(e => e.DestinationConsecutiveInsideCount).HasDefaultValue(0);
             entity.HasIndex(e => new { e.TaskId, e.UserId }).IsUnique()
                 .HasDatabaseName("UX_TaskDemoTripMembers_Task_User");
             entity.HasOne(e => e.Trip).WithMany(e => e.Members).HasForeignKey(e => e.TaskId)

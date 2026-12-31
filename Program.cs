@@ -50,6 +50,11 @@ builder.Services.AddScoped<TaskAssignmentService>();
 builder.Services.AddScoped<TaskAttachmentStorage>();
 builder.Services.AddScoped<TaskAttachmentAccess>();
 
+// Custom Task Privacy & Visibility Management: the single widening
+// check reused by the task-detail endpoint, task comments (view), and
+// task attachments (view). See Services/TaskVisibilityAccess.cs.
+builder.Services.AddScoped<TaskVisibilityAccess>();
+
 // =====================================================
 
 // BACKGROUND SERVICES

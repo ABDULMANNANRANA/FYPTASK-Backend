@@ -28,16 +28,22 @@ namespace TODOLISTAPI.Controllers
 
         private readonly TaskDependencyService _dependencies;
 
+        // Custom Task Privacy & Visibility Management: the single
+        // widening check reused by GetTaskById and GetTaskComments.
+        private readonly TaskVisibilityAccess _taskVisibility;
+
         public TaskController(
             TodoSmartAlertsContext context,
             TaskRecurrenceService recurrence,
             TaskAttachmentStorage attachmentStorage,
-            TaskDependencyService dependencies)
+            TaskDependencyService dependencies,
+            TaskVisibilityAccess taskVisibility)
         {
             _context = context;
             _recurrence = recurrence;
             _attachmentStorage = attachmentStorage;
             _dependencies = dependencies;
+            _taskVisibility = taskVisibility;
         }
 
         private int? GetCurrentUserId()
@@ -939,6 +945,11 @@ namespace TODOLISTAPI.Controllers
                         // the initial value of the priority selector.
                         t.Priority,
 
+                        // Custom Task Privacy & Visibility Management —
+                        // Everyone / MyGroups / Selected. See
+                        // Services/TaskVisibilityAccess.cs.
+                        t.Visibility,
+
                         t.Latitude,
                         t.Longitude,
                         t.GeofenceRadiusMeters,
@@ -996,7 +1007,13 @@ namespace TODOLISTAPI.Controllers
                         await _context.GroupMembers.AnyAsync(m =>
                             m.GroupId == task.GroupId &&
                             m.UserId == userId.Value)
-                    );
+                    ) ||
+                    // Custom Task Privacy & Visibility Management: a pure
+                    // widening on top of every check above — never a
+                    // replacement for them. See TaskVisibilityAccess.
+                    await _taskVisibility.CanViewTaskAsync(
+                        task.Id, task.CreatedBy, task.GroupId, task.Visibility,
+                        userId.Value, HttpContext.RequestAborted);
 
                 if (!allowed)
                 {
@@ -1014,6 +1031,24 @@ namespace TODOLISTAPI.Controllers
                         mentionedUserName = ((member.FirstName ?? "") + " " + (member.LastName ?? "")).Trim()
                     }
                 ).ToListAsync();
+
+                // Custom Task Privacy & Visibility Management — only loaded
+                // for Selected mode, since it's the only mode with a
+                // concrete audience list to show.
+                var visibilityUsers = string.Equals(
+                    task.Visibility, TaskVisibilityOptions.Selected, StringComparison.OrdinalIgnoreCase)
+                    ? await (
+                        from v in _context.TaskVisibilityUsers.AsNoTracking()
+                        join member in _context.Users.AsNoTracking()
+                            on v.SelectedUserId equals member.Id
+                        where v.TaskId == task.Id
+                        select new
+                        {
+                            userId = v.SelectedUserId,
+                            userName = ((member.FirstName ?? "") + " " + (member.LastName ?? "")).Trim()
+                        }
+                    ).ToListAsync()
+                    : new();
 
                 var requiredMemberCount = task.IsGroupArrival
                     ? await _context.TaskRequiredMembers.CountAsync(m => m.TaskId == task.Id)
@@ -1093,6 +1128,9 @@ namespace TODOLISTAPI.Controllers
                         assignedTo = task.AssignedTo,
                         assignedToName = task.AssignedToName,
                         mentions,
+
+                        visibility = task.Visibility,
+                        visibilityUsers = visibilityUsers,
 
                         latitude = task.Latitude,
                         longitude = task.Longitude,
@@ -1268,6 +1306,202 @@ namespace TODOLISTAPI.Controllers
                 {
                     success = false,
                     message = "Failed to update the task priority.",
+                    error = "An internal server error occurred."
+                });
+            }
+        }
+
+        // ============================================================
+        // PUT: api/Task/task/{id}/visibility
+        // ------------------------------------------------------------
+        // Custom Task Privacy & Visibility Management. Changes ONLY the
+        // Visibility of a task (any type, personal or group) — mirrors
+        // UpdateTaskPriority above: a dedicated small endpoint instead
+        // of touching the general PUT api/Managment/{id} edit endpoint
+        // (which stays creator-only and untouched) or the three
+        // separate Edit screens.
+        //
+        // Authorization: the task's creator, OR — for a group task —
+        // that group's creator (GroupsUsers.CreatedBy). This is
+        // intentionally wider than Priority's creator-only rule, per
+        // the feature's own "owner or administrator" requirement.
+        //
+        // Selected-people ids are validated against the TASK OWNER's
+        // contact directory (never the caller's), via the same
+        // TaskRecipientDirectory already used for forwarding/
+        // assignment — so a group admin editing someone else's task
+        // can still only grant access to people the owner actually
+        // knows.
+        // ============================================================
+        [HttpPut("task/{id:int}/visibility")]
+        public async Task<IActionResult> UpdateTaskVisibility(
+            int id,
+            [FromBody] UpdateTaskVisibilityRequest request,
+            CancellationToken cancellationToken)
+        {
+            try
+            {
+                var userId = GetCurrentUserId();
+
+                if (userId == null)
+                {
+                    return Unauthorized(new
+                    {
+                        success = false,
+                        message = "User is not authenticated."
+                    });
+                }
+
+                if (!TaskVisibilityOptions.TryNormalize(request?.Visibility, out var visibility))
+                {
+                    return BadRequest(new
+                    {
+                        success = false,
+                        message = "Visibility must be Everyone, MyGroups or Selected."
+                    });
+                }
+
+                var task = await _context.Tasks
+                    .FirstOrDefaultAsync(t => t.Id == id, cancellationToken);
+
+                if (task == null)
+                {
+                    return NotFound(new
+                    {
+                        success = false,
+                        message = "Task not found."
+                    });
+                }
+
+                bool isOwner = task.CreatedBy == userId.Value;
+                bool isGroupAdmin = false;
+
+                if (!isOwner && task.GroupId != null)
+                {
+                    isGroupAdmin = await _context.GroupsUsers
+                        .AnyAsync(g => g.Id == task.GroupId.Value && g.CreatedBy == userId.Value, cancellationToken);
+                }
+
+                if (!isOwner && !isGroupAdmin)
+                {
+                    return StatusCode(403, new
+                    {
+                        success = false,
+                        message = "Only the task owner or the group's creator can change its visibility."
+                    });
+                }
+
+                var requestedIds = new List<int>();
+
+                if (visibility == TaskVisibilityOptions.Selected)
+                {
+                    requestedIds = (request?.SelectedUserIds ?? new List<int>())
+                        .Where(uid => uid > 0 && uid != task.CreatedBy)
+                        .Distinct()
+                        .ToList();
+
+                    if (requestedIds.Count > 0)
+                    {
+                        // Validated against the OWNER's directory, not the
+                        // caller's — the owner is whose contacts these are.
+                        var ownerDirectory = await TaskRecipientDirectory.LoadAsync(
+                            _context, task.CreatedBy, cancellationToken);
+                        var allowedIds = ownerDirectory.Contacts
+                            .Select(c => c.UserId)
+                            .ToHashSet();
+
+                        if (requestedIds.Any(uid => !allowedIds.Contains(uid)))
+                        {
+                            return StatusCode(403, new
+                            {
+                                success = false,
+                                message = "Selected people must be an active registered contact of the task owner."
+                            });
+                        }
+                    }
+                }
+
+                var existingIds = await _taskVisibility.GetAudienceAsync(task.Id, cancellationToken);
+                var requestedSet = requestedIds.ToHashSet();
+
+                // Switching away from Selected clears the whole audience
+                // (requestedSet is empty in that case), so nothing stale can
+                // reactivate silently if the owner switches back later.
+                var toRemove = existingIds.Where(uid => !requestedSet.Contains(uid)).ToList();
+                var toAdd = requestedSet.Where(uid => !existingIds.Contains(uid)).ToList();
+
+                if (toRemove.Count > 0)
+                {
+                    var rowsToRemove = await _context.TaskVisibilityUsers
+                        .Where(v => v.TaskId == task.Id && toRemove.Contains(v.SelectedUserId))
+                        .ToListAsync(cancellationToken);
+
+                    _context.TaskVisibilityUsers.RemoveRange(rowsToRemove);
+                }
+
+                var nowPkt = AppClock.Now;
+
+                if (toAdd.Count > 0)
+                {
+                    _context.TaskVisibilityUsers.AddRange(toAdd.Select(uid => new TaskVisibilityUser
+                    {
+                        TaskId = task.Id,
+                        SelectedUserId = uid,
+                        AddedAt = nowPkt
+                    }));
+                }
+
+                task.Visibility = visibility;
+                task.UpdatedAt = nowPkt;
+
+                // Notify only newly-added people, only in Selected mode — no
+                // notice for Everyone/MyGroups (no bounded audience to tell)
+                // and none for removed people (silent revocation).
+                if (visibility == TaskVisibilityOptions.Selected && toAdd.Count > 0)
+                {
+                    var caller = await _context.Users.AsNoTracking()
+                        .FirstOrDefaultAsync(u => u.Id == userId.Value, cancellationToken);
+                    var callerName = caller == null
+                        ? "Someone"
+                        : $"{caller.FirstName} {caller.LastName}".Trim();
+
+                    foreach (var addedUserId in toAdd)
+                    {
+                        _context.Notifications.Add(new Notification
+                        {
+                            TaskId = task.Id,
+                            UserId = addedUserId,
+                            SenderId = userId.Value,
+                            Type = "TaskVisibilityShared",
+                            Message = $"{callerName} shared the task \"{task.Title}\" with you.",
+                            IsRead = false,
+                            SentAt = nowPkt
+                        });
+                    }
+                }
+
+                await _context.SaveChangesAsync(cancellationToken);
+
+                return Ok(new
+                {
+                    success = true,
+                    message = "Task visibility updated.",
+                    data = new
+                    {
+                        id = task.Id,
+                        visibility = task.Visibility,
+                        selectedUserIds = visibility == TaskVisibilityOptions.Selected
+                            ? requestedIds
+                            : new List<int>()
+                    }
+                });
+            }
+            catch (Exception)
+            {
+                return StatusCode(500, new
+                {
+                    success = false,
+                    message = "Failed to update the task visibility.",
                     error = "An internal server error occurred."
                 });
             }
@@ -2577,7 +2811,7 @@ namespace TODOLISTAPI.Controllers
                 var task = await _context.Tasks
                     .AsNoTracking()
                     .Where(t => t.Id == taskId)
-                    .Select(t => new { t.Id, t.GroupId, t.CreatedBy })
+                    .Select(t => new { t.Id, t.GroupId, t.CreatedBy, t.Visibility })
                     .FirstOrDefaultAsync(cancellationToken);
 
                 if (task == null)
@@ -2585,7 +2819,17 @@ namespace TODOLISTAPI.Controllers
                     return NotFound(new { success = false, message = "Task not found." });
                 }
 
-                if (!await CanAccessTaskCommentsAsync(task.GroupId, task.CreatedBy, userId.Value, cancellationToken))
+                // Viewing is widened by Task.Visibility (Everyone/MyGroups/
+                // Selected); adding/editing/deleting a comment is NOT — those
+                // call sites below are deliberately left on the original
+                // creator-or-live-group-member check only, so a visibility
+                // grant can never be used to post, edit or delete comments.
+                var canViewComments =
+                    await CanAccessTaskCommentsAsync(task.GroupId, task.CreatedBy, userId.Value, cancellationToken) ||
+                    await _taskVisibility.CanViewTaskAsync(
+                        task.Id, task.CreatedBy, task.GroupId, task.Visibility, userId.Value, cancellationToken);
+
+                if (!canViewComments)
                 {
                     return StatusCode(403, new { success = false, message = "You do not have permission to view comments for this task." });
                 }
@@ -4053,6 +4297,17 @@ namespace TODOLISTAPI.Controllers
     public class UpdateTaskPriorityRequest
     {
         public string? Priority { get; set; }
+    }
+
+    /// <summary>
+    /// Body of PUT api/Task/task/{id}/visibility.
+    /// Everyone | MyGroups | Selected (case-insensitive).
+    /// SelectedUserIds is only read when Visibility is Selected.
+    /// </summary>
+    public class UpdateTaskVisibilityRequest
+    {
+        public string? Visibility { get; set; }
+        public List<int>? SelectedUserIds { get; set; }
     }
 
     public class MentionUserRequest

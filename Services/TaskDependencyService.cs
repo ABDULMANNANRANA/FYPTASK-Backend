@@ -83,7 +83,7 @@ public sealed class TaskDependencyInfo
 /// TaskController.MarkDone (the single completion choke point),
 /// which asks this service which prerequisites are incomplete.
 /// ============================================================
-public sealed class TaskDependencyService(TodoSmartAlertsContext context)
+public sealed class TaskDependencyService(TodoSmartAlertsContext context, TaskVisibilityAccess visibility)
 {
     private sealed record TaskNode(
         int Id, string Title, string Status, int? GroupId, int CreatedBy, int? AssignedTo);
@@ -106,27 +106,39 @@ public sealed class TaskDependencyService(TodoSmartAlertsContext context)
     /// <summary>
     /// Personal: only the owner (creator) may see dependencies —
     /// they stay private even from an assignee. Group: creator,
-    /// assignee, any live member, or the group creator.
+    /// assignee, any live member, or the group creator. Also widened
+    /// (view only, same as task comments) by the task's own
+    /// Visibility setting — see TaskVisibilityAccess.
     /// </summary>
     public async Task<bool> CanViewDependenciesAsync(Models.Task task, int userId, CancellationToken ct = default)
     {
         if (task.GroupId == null)
         {
-            return task.CreatedBy == userId;
+            if (task.CreatedBy == userId)
+            {
+                return true;
+            }
         }
-
-        if (task.CreatedBy == userId || task.AssignedTo == userId)
+        else
         {
-            return true;
+            if (task.CreatedBy == userId || task.AssignedTo == userId)
+            {
+                return true;
+            }
+
+            if (await IsLiveGroupMemberAsync(task.GroupId.Value, userId, ct))
+            {
+                return true;
+            }
+
+            if (await context.GroupsUsers.AsNoTracking()
+                .AnyAsync(g => g.Id == task.GroupId.Value && g.CreatedBy == userId, ct))
+            {
+                return true;
+            }
         }
 
-        if (await IsLiveGroupMemberAsync(task.GroupId.Value, userId, ct))
-        {
-            return true;
-        }
-
-        return await context.GroupsUsers.AsNoTracking()
-            .AnyAsync(g => g.Id == task.GroupId.Value && g.CreatedBy == userId, ct);
+        return await visibility.CanViewTaskAsync(task, userId, ct);
     }
 
     /// <summary>
